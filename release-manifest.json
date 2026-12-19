@@ -1,0 +1,42 @@
+{
+  "$schema_note": "Maps release artifacts to their Nexus Mods targets. To publish, create a GitHub Release tagged '<artifact>-v<version>' (e.g. adsystemoverhaul-v1.0.0) in the public repo. release.yml stages contentDir into installDir, zips it as '<fileBaseName>_v<version>.zip', attaches it to the release and uploads it to Nexus.",
+  "$file_id_note": "The Nexus file id is NOT stored here. It lives in a repository variable NEXUS_FILE_ID_<ARTIFACT> (uppercased), set once the artifact's first file has been uploaded to Nexus by hand. Take it from the mod page's Files tab > 'API Info'; the public v1 API's file_id is a different id.",
+  "$name_note": "Nexus v3 validates displayName against ^[a-zA-Z0-9 _'().-]+$: no double quotes, so the optional file is 'Typo' Fix here.",
+  "artifacts": {
+    "adsystemoverhaul": {
+      "displayName": "Ad System Overhaul",
+      "fileBaseName": "AdSystemOverhaul",
+      "contentDir": [
+        "archive",
+        "red4ext"
+      ],
+      "installDir": [
+        "archive",
+        "red4ext"
+      ],
+      "nexus_mod_id": 41617,
+      "category": "main",
+      "primary_mod_manager_download": true,
+      "show_requirements_pop_up": true,
+      "update_mod_version": true,
+      "currentVersion": "1.0.0"
+    },
+    "typofix": {
+      "displayName": "'Typo' Fix",
+      "fileBaseName": "AdSystemOverhaul_TypoFix",
+      "contentDir": [
+        "optional/TypoFix/archive"
+      ],
+      "installDir": [
+        "archive"
+      ],
+      "nexus_mod_id": "41617",
+      "category": "optional",
+      "primary_mod_manager_download": false,
+      "show_requirements_pop_up": false,
+      "update_mod_version": false,
+      "post_changelog": false,
+      "currentVersion": "1.0.0"
+    }
+  }
+}

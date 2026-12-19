@@ -1,0 +1,240 @@
+streaming:
+  sectors:
+    - path: base\worlds\03_night_city\_compiled\default\ep1\interior_-44_-63_2_0.streamingsector
+      $game: "<2.5.1"
+      expectedNodes: 2282
+      nodeDeletions:
+        - index: 1921
+          type: worldAdvertisementNode
+          debugName: digital_billboard_33_10
+    - path: base\worlds\03_night_city\_compiled\default\exterior_-10_-6_0_0.streamingsector
+      expectedNodes: 628
+      nodeDeletions:
+        - index: 238
+          type: worldAdvertisementNode
+          debugName: billboard_screen_9x21_huge_b
+        - index: 239
+          type: worldAdvertisementNode
+          debugName: billboard_screen_9x21_huge_b
+        - index: 242
+          type: worldAdvertisementNode
+          debugName: billboard_screen_3x4_huge_a
+    - path: base\worlds\03_night_city\_compiled\default\exterior_-12_11_0_1.streamingsector
+      $game: "<2.5.1"
+      $dlc: ep1
+      expectedNodes: 2120
+      nodeDeletions:
+        - index: 2109
+          type: worldAdvertisementNode
+          debugName: billboard_frame_21x9_e
+    - path: base\worlds\03_night_city\_compiled\default\exterior_-13_-14_0_1.streamingsector
+      expectedNodes: 480
+      nodeDeletions:
+        - index: 127
+          type: worldAdvertisementNode
+          debugName: neomilitary_digital_billboard_1x3_3_f
+        - index: 130
+          type: worldAdvertisementNode
+          debugName: neomilitary_digital_billboard_1x3_3_f
+    - path: base\worlds\03_night_city\_compiled\default\exterior_-13_-9_0_0.streamingsector
+      expectedNodes: 1670
+      nodeDeletions:
+        - index: 687
+          type: worldAdvertisementNode
+          debugName: digital_billboard_9_21
+    - path: base\worlds\03_night_city\_compiled\default\exterior_-15_40_0_0.streamingsector
+      expectedNodes: 687
+      nodeDeletions:
+        - index: 325
+          type: worldAdvertisementNode
+          debugName: entropy_digital_billboard_21x9_b
+    - path: base\worlds\03_night_city\_compiled\default\exterior_-18_-9_0_1.streamingsector
+      expectedNodes: 2192
+      nodeDeletions:
+        - index: 692
+          type: worldAdvertisementNode
+          debugName: kitsch_digital_billboard_4x3_small_a
+    - path: base\worlds\03_night_city\_compiled\default\exterior_-25_18_0_0.streamingsector
+      $game: "<2.5.1"
+      $dlc: ep1
+      expectedNodes: 4539
+      nodeDeletions:
+        - index: 4038
+          type: worldAdvertisementNode
+          debugName: entropy_digital_billboard_16x9_a
+        - index: 4039
+          type: worldAdvertisementNode
+          debugName: entropy_digital_billboard_16x9_a
+    - path: base\worlds\03_night_city\_compiled\default\exterior_-26_-4_-1_0.streamingsector
+      expectedNodes: 963
+      nodeDeletions:
+        - index: 549
+          type: worldAdvertisementNode
+          debugName: digital_billboard_33_10
+        - index: 552
+          type: worldAdvertisementNode
+          debugName: billboard_screen_4x3_huge_a
+    - path: base\worlds\03_night_city\_compiled\default\exterior_-26_-5_-1_0.streamingsector
+      expectedNodes: 683
+      nodeDeletions:
+        - index: 485
+          type: worldAdvertisementNode
+          debugName: digital_billboard_33_10
+        - index: 487
+          type: worldAdvertisementNode
+          debugName: billboard_screen_4x3_huge_a
+    - path: base\worlds\03_night_city\_compiled\default\exterior_-27_-30_1_0.streamingsector
+      expectedNodes: 152
+      nodeDeletions:
+        - index: 34
+          type: worldAdvertisementNode
+          debugName: neomilitary_digital_billboard_3_3x1_a
+    - path: base\worlds\03_night_city\_compiled\default\exterior_-29_-2_0_0.streamingsector
+      expectedNodes: 910
+      nodeDeletions:
+        - index: 330
+          type: worldAdvertisementNode
+          debugName: neomilitary_digital_billboard_1x3_3_i
+        - index: 331
+          type: worldAdvertisementNode
+          debugName: neomilitary_digital_billboard_1x3_3_i
+        - index: 339
+          type: worldAdvertisementNode
+          debugName: neomilitary_digital_billboard_3_3x1_small_c
+    - path: base\worlds\03_night_city\_compiled\default\exterior_-29_-32_0_0.streamingsector
+      expectedNodes: 419
+      nodeDeletions:
+        - index: 215
+          type: worldAdvertisementNode
+          debugName: entropy_digital_billboard_16x9_a
+    - path: base\worlds\03_night_city\_compiled\default\exterior_-30_-2_0_0.streamingsector
+      expectedNodes: 1347
+      nodeDeletions:
+        - index: 514
+          type: worldAdvertisementNode
+          debugName: neomilitary_digital_billboard_1x3_3_i
+        - index: 515
+          type: worldAdvertisementNode
+          debugName: neomilitary_digital_billboard_1x3_3_i
+        - index: 522
+          type: worldAdvertisementNode
+          debugName: neomilitary_digital_billboard_3_3x1_small_c
+    - path: base\worlds\03_night_city\_compiled\default\exterior_-31_-4_0_0.streamingsector
+      expectedNodes: 2083
+      nodeDeletions:
+        - index: 644
+          type: worldAdvertisementNode
+          debugName: billboard_screen_4x3_huge_a
+    - path: base\worlds\03_night_city\_compiled\default\exterior_-32_-34_0_0.streamingsector
+      $dlc: ep1
+      expectedNodes: 1528
+      nodeDeletions:
+        - index: 721
+          type: worldAdvertisementNode
+          debugName: billboard_frame_3_3x1_b
+        - index: 725
+          type: worldAdvertisementNode
+          debugName: billboard_frame_3_3x1_b
+        - index: 727
+          type: worldAdvertisementNode
+          debugName: billboard_frame_3_3x1_b
+        - index: 728
+          type: worldAdvertisementNode
+          debugName: billboard_frame_3_3x1_b
+        - index: 730
+          type: worldAdvertisementNode
+          debugName: billboard_frame_16x9_e
+    - path: base\worlds\03_night_city\_compiled\default\exterior_-34_-35_0_0.streamingsector
+      expectedNodes: 2157
+      nodeDeletions:
+        - index: 970
+          type: worldAdvertisementNode
+          debugName: entropy_digital_billboard_9x16_b
+    - path: base\worlds\03_night_city\_compiled\default\exterior_-36_0_0_0.streamingsector
+      expectedNodes: 955
+      nodeDeletions:
+        - index: 374
+          type: worldAdvertisementNode
+          debugName: digital_billboard_9_21
+    - path: base\worlds\03_night_city\_compiled\default\exterior_-5_12_0_1.streamingsector
+      $game: "<2.5.1"
+      $dlc: ep1
+      expectedNodes: 879
+      nodeDeletions:
+        - index: 864
+          type: worldAdvertisementNode
+          debugName: entropy_digital_billboard_9x21_f_single_x5
+    - path: base\worlds\03_night_city\_compiled\default\ep1\interior_-44_-63_2_0.streamingsector
+      $game: ">=2.5.1"
+      expectedNodes: 2282
+      nodeDeletions:
+        - index: 967
+          type: worldAdvertisementNode
+    - path: base\worlds\03_night_city\_compiled\default\exterior_-12_11_0_1.streamingsector
+      $game: ">=2.5.1"
+      $dlc: ep1
+      expectedNodes: 2120
+      nodeMutations:
+        - index: 2109
+          type: worldCookedGenericProxyMeshNode
+      nodeDeletions:
+        - index: 2110
+          type: worldAdvertisementNode
+    - path: base\worlds\03_night_city\_compiled\default\exterior_-12_11_0_1.streamingsector
+      $dlc: none
+      expectedNodes: 2091
+      nodeDeletions:
+        - index: 573
+          type: worldAdvertisementNode
+    - path: base\worlds\03_night_city\_compiled\default\exterior_-25_18_0_0.streamingsector
+      $game: ">=2.5.1"
+      $dlc: ep1
+      expectedNodes: 4539
+      nodeDeletions:
+        - index: 3602
+          type: worldAdvertisementNode
+        - index: 3604
+          type: worldAdvertisementNode
+    - path: base\worlds\03_night_city\_compiled\default\exterior_-25_18_0_0.streamingsector
+      $dlc: none
+      expectedNodes: 4014
+      nodeDeletions:
+        - index: 1696
+          type: worldAdvertisementNode
+        - index: 1698
+          type: worldAdvertisementNode
+    - path: base\worlds\03_night_city\_compiled\default\exterior_-32_-34_0_0.streamingsector
+      $dlc: none
+      expectedNodes: 1525
+      nodeDeletions:
+        - index: 736
+          type: worldAdvertisementNode
+        - index: 740
+          type: worldAdvertisementNode
+        - index: 742
+          type: worldAdvertisementNode
+        - index: 743
+          type: worldAdvertisementNode
+        - index: 745
+          type: worldAdvertisementNode
+    - path: base\worlds\03_night_city\_compiled\default\exterior_-5_12_0_1.streamingsector
+      $game: ">=2.5.1"
+      $dlc: ep1
+      expectedNodes: 880
+      nodeDeletions:
+        - index: 879
+          type: worldAdvertisementNode
+    - path: base\worlds\03_night_city\_compiled\default\exterior_-5_12_0_1.streamingsector
+      $game: ">=2.5.1"
+      $dlc: none
+      expectedNodes: 879
+      nodeDeletions:
+        - index: 864
+          type: worldAdvertisementNode
+    - path: base\worlds\03_night_city\_compiled\default\exterior_-5_12_0_1.streamingsector
+      $game: "<2.5.1"
+      $dlc: none
+      expectedNodes: 879
+      nodeDeletions:
+        - index: 878
+          type: worldAdvertisementNode

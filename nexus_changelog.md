@@ -1,0 +1,48 @@
+### v1.0.0
+- New: Ads no longer stay on the blurry district fallback image after loading, teleporting or fast travel
+- New: Ads and street signs are drawn at a resolution matched to your screen
+- New: Up to 1024 ads and 255 street signs drawn live at once, set in AdSystemOverhaul.ini
+- New: An ad that comes back into view shows the same ad it showed before
+- New: When the live ad limit is full, the ads out of view longest give up their slots to ads you are looking at
+- New: An ad that comes back into view keeps its picture until it is redrawn, instead of flashing the district image
+- New: An ad that comes back into view returns at the size it had, instead of starting small and sharpening
+- New: Ads out of view keep their picture until an ad you are looking at needs the texture, then the farthest one gives it up
+- New: An ad or street sign that comes into view is drawn before the others waiting, so it no longer shows another ad's picture first
+- New: More ads are redrawn each frame when many are waiting, so animated ads keep animating in busy places
+- New: Ads you are looking at no longer switch between textures of different sizes while they stay the same size on screen
+- New: Ads of every size share one pool of video memory, so ads stay sharp in busy places at high resolutions
+- New: Works on game versions 2.5 and 2.51
+- New: TestPattern in AdSystemOverhaul.ini shows a test pattern in place of ads
+- New: Boards placed more than once in the same spot no longer flicker between two ads (needs ArchiveXL)
+- New: Boards set to a Kiroshi or All Foods ad the game does not have show that brand's real ad
+- New: More ad variety: the same ad no longer shows on boards right next to each other, and every ad of a district comes up equally often (AdVariety)
+- New: Boards placed with another district's ads show the ads of the district they stand in (DistrictGroups)
+- New: Every ad with an animated version shows it, so Enable Advert Animations is no longer needed (AnimatedAds in AdSystemOverhaul.ini)
+- New: Boards the game gives up on now get an ad instead of staying on the district image (RecoverStuckAds)
+- New: The animated Joe Tiel ad plays instead of freezing on its first picture
+- New: Vargas and Tampons boards show the still ad instead of an animated version the game doesn't have
+- New: The Burrito XXL ad's end card fits on its screen
+- New: The tall Champaradise ad shows its full small print, and the wide still one no longer has a censor bar stuck on it
+- New: Vargas, Delamain, Jinguji, Mr. Stud, Night Corp and Tiancha ads fill their boards, without black strips or a small picture
+- New: The widest animated Dynalar ad shows its whole logo
+- New: The widest Icon America ad appears on boards
+- New: Combat Cab, Matapang Coffee, Budget Arms, Delamain, Jinguji, Netwatch, Maxiwear, Icon America, North Oak and All Foods ads are no longer stretched on some boards
+- New: The widest Malorian ad shows its gun and plays its animation
+- New: Leftover bars are gone from Moonchies, SPC, US Cracks, Relic and Budget Arms ads
+- New: The Samurai skull ad's symbol sits in the same corner spot on every board
+- New: The animated Blast Dance and Bolshevik ads no longer flicker (EffectTexturesFull, EffectTexturesHalf)
+- New: The Cirrus Cola ad's "Feel Free" slides in instead of sitting there from the start
+- New: Leftover marks are gone from Broseph, Arasaka, Dynalar, Nicola and Avante ads
+- New: Cut-off or overlapping text is fixed on DTR, Foreign Body and Squirtaquisitor ads
+- New: Stray bars are gone from the edges of Eji, Mr. Stud and Matapang Coffee ads
+- New: The Black Hawk Dawn of the Dead and XRT375 movie posters fill their billboards, without black strips down the sides
+- New: Two Dynalar ads no longer turn almost white as the light passes
+- New: Two finished ads the game never shows, a football match and a Samurai skull, now appear on boards (UnusedAds)
+- New: Parts of an animated ad no longer flash over each other in busy places (EffectTextures)
+- New: Missing picture on a Budget Arms ad, and on the live Leelou Beans screens of Immersive Vending Machines
+- New: Ad and street sign textures are sized from your resolution, and ads you look back at keep their picture in busy places
+- New: PoolSize in AdSystemOverhaul.ini sets the video memory for ad textures: 64, 128 or 256 MB
+- New: A street sign you look back at no longer shows an ad's picture
+- New: Animated ads keep playing while in view at any size
+- New: Sharper street sign text, with SignMinSize in AdSystemOverhaul.ini
+- New: A vehicle's own displays no longer take the largest ad texture
