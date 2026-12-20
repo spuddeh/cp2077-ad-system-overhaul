@@ -54,9 +54,9 @@
       "primary_mod_manager_download": false,
       "show_requirements_pop_up": true,
       "update_mod_version": false,
-      "post_changelog": false,
-      "currentVersion": "1.0.0"
+      "post_changelog": true,
+      "currentVersion": "1.0.0.231"
     }
   },
-  "$compat_note": "compat231 is the whole mod for game 2.31, made in compat/2.31/ by its port.py. It is installed instead of the main file. It does not set the page version or post a changelog. To drop 2.31, delete compat/2.31/, symbols/*/2.31/ and this entry."
+  "$compat_note": "compat231 is the whole mod for game 2.31, made in compat/2.31/ by its port.py. It is installed instead of the main file. Its version is the main version it was made from plus .231, so its changelog (compat/2.31/nexus_changelog.md) is listed apart from the main one. It does not set the page version. To drop 2.31, delete compat/2.31/, symbols/*/2.31/ and this entry."
 }

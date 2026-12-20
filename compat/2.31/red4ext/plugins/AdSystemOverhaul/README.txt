@@ -1,4 +1,4 @@
-Ad System Overhaul 1.0.0 for game 2.31
+Ad System Overhaul 1.0.0.231 for game 2.31
 
 Keeps world ads showing the live ad instead of the blurry district fallback image, and draws ads and street signs at a resolution matched to your screen.
 
