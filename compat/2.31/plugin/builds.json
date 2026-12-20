@@ -1,0 +1,10 @@
+{
+  "name": "AdSystemOverhaul",
+  "builds": [
+    {
+      "game": "2.31",
+      "sdk": "a8387fdd343564c0d5bf6fe6e0b9d9dc666ba551",
+      "ship": "red4ext/plugins/AdSystemOverhaul"
+    }
+  ]
+}

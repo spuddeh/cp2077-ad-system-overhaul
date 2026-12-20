@@ -37,6 +37,26 @@
       "update_mod_version": false,
       "post_changelog": false,
       "currentVersion": "1.0.0"
+    },
+    "compat231": {
+      "displayName": "Ad System Overhaul - Game 2.31",
+      "fileBaseName": "AdSystemOverhaul_Game_2.31",
+      "contentDir": [
+        "compat/2.31/archive",
+        "compat/2.31/red4ext"
+      ],
+      "installDir": [
+        "archive",
+        "red4ext"
+      ],
+      "nexus_mod_id": 41617,
+      "category": "main",
+      "primary_mod_manager_download": false,
+      "show_requirements_pop_up": true,
+      "update_mod_version": false,
+      "post_changelog": false,
+      "currentVersion": "1.0.0"
     }
-  }
+  },
+  "$compat_note": "compat231 is the whole mod for game 2.31, made in compat/2.31/ by its port.py. It is installed instead of the main file. It does not set the page version or post a changelog. To drop 2.31, delete compat/2.31/, symbols/*/2.31/ and this entry."
 }
