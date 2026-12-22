@@ -10,7 +10,7 @@ Part of the Ultra+ mod family. Works with or without Ultra+.
 - [RED4ext](https://www.nexusmods.com/cyberpunk2077/mods/2380)
 - [ArchiveXL](https://www.nexusmods.com/cyberpunk2077/mods/4198), for `AdSystemOverhaul_DuplicateBoards.xl`
 
-Game 2.31 has its own complete file, `AdSystemOverhaul_Game_2.31`, installed instead of the main one. It needs RED4ext 1.30.0 and ArchiveXL 1.27. Its source is in `compat/2.31/`.
+Game 2.31 has its own complete file, `AdSystemOverhaul_Game_2.31`, installed instead of the main one. It needs RED4ext 1.30.0 and ArchiveXL 1.27.5. Its source is in `compat/2.31/`.
 
 ## Install
 

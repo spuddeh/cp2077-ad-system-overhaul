@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.1.0] - 2026-12-22
+
+### Added
+- `OwnAdPerBoard` (default 1): boards placed as copies of one `world::AdvertisementNode` each pick their own ad. Copies share the node's definition, and the game writes the first copy's pick there, so a copy that loaded later started with that ad. Boards set to one ad keep it.
+- `OverrideSetAds` (default 0): 1 lets a board the game sets to one ad pick from its ad list. Ads of a venue, district or company with a place of its own (`kKeptSetAds`) and ads in no list stay. 2 replaces every set ad. Ad components, such as vending machines, keep theirs, and so do boards with an empty list.
+- The log starts with notes on how to read it and what a report needs (`ReportNotes.hpp`).
+
+### Fixed
+- Waits in the log leave out time in a menu or a loading screen.
+
 ## [1.0.0] - 2026-12-19
 
 First release.

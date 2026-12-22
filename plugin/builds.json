@@ -1,5 +1,6 @@
 {
   "name": "AdSystemOverhaul",
+  "variants": { "proto": { "cmake": [] } },
   "builds": [
     {
       "game": "2.5-2.51",

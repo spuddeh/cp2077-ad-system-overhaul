@@ -27,6 +27,8 @@ Settings are in `[Ads]`, `[Signs]` or `[Plugin]` of `AdSystemOverhaul.ini`.
 | Static or animated | either, by the pick; twins listed twice | the animated twin whenever one exists; Vargas and Tampons, which have none, the static ad | `AnimatedAds` (1) |
 | Ad pick | steps through the group's list, skipping ads in use | every ad once; the ad whose closest copy is farthest away; ads showing within 15 m + 2.5 x board size (250 m at most) come last | `AdVariety` (1) |
 | Unused ads | Football and Skull are in no list | added to the lists | `UnusedAds` (1, needs `AdVariety`) |
+| Copies of one board | the first copy's ad is saved in the shared definition; copies that load later show it | each copy picks its own | `OwnAdPerBoard` (1) |
+| Boards set to one ad | always that ad | the same; 1 lets them pick from their list except for the ads of venues, districts and companies with a place of their own, 2 for all | `OverrideSetAds` (0) |
 | Board's district | the group the board was placed with | the group of the district area it stands in: ads, fallback and tint; boards on the city-wide list and boards set to one ad keep theirs | `DistrictGroups` (1) |
 | Boards the game gives up on | an empty override, an ad id that does not exist, or an ad with no layout or file: the fallback for good | another ad; `Adverts.Kiroshi` and `Adverts.All_Foods` show that brand's real ad | `RecoverStuckAds` (1) |
 | Effect textures | 4 small, 3 full-screen, 4 half-screen | 24, 8 and 8 | `EffectTextures`, `EffectTexturesFull`, `EffectTexturesHalf` |

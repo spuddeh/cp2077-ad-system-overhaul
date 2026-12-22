@@ -1,3 +1,9 @@
+### v1.1.0
+- Fixed: Banks of screens and other boards placed as copies of one board no longer all show the same ad (OwnAdPerBoard)
+- New: OverrideSetAds in AdSystemOverhaul.ini lets boards the game sets to one ad show other ads too. Off by default
+- New: The log starts with notes on how to read it and what a bug report needs
+- Fixed: Waiting times in the log no longer count time in menus or loading screens
+
 ### v1.0.0
 - New: Ads no longer stay on the blurry district fallback image after loading, teleporting or fast travel
 - New: Ads and street signs are drawn at a resolution matched to your screen

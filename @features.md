@@ -24,6 +24,8 @@
 - Joe Tiel's animation, which freezes on its first picture in the game, plays.
 - The Vargas and Tampons ads show their static ad: the game has no animated version of them.
 - Ad variety (AdVariety): every ad of a board's list comes up equally often, each board takes the ad whose closest copy is farthest away, and an ad already showing on a board nearby is picked last; the larger the board, the farther it looks.
+- Boards placed as copies of one board, such as a bank of screens, each pick their own ad (OwnAdPerBoard).
+- Boards the game sets to one ad can pick from their ad list instead, off by default (OverrideSetAds). 1 keeps the ads of venues, districts and companies with a place of their own; 2 replaces all of them.
 - Boards on another district's ad list show the ads of the district they stand in (DistrictGroups), using the game's own district areas. Boards on the city-wide list, and pinned boards, keep theirs.
 - Boards the game gives up on get an ad (RecoverStuckAds): boards set to show one ad with none filled in, and ads whose file or layout is missing.
 - The whole ad shows: the game cuts 1% off every side of every ad.

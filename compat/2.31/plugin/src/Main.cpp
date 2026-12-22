@@ -4,7 +4,7 @@
 // Author: Spuddeh
 // Description: Draws world ads into larger render textures, and logs how the textures are
 //              handed out.
-// Mod Version: 1.0.0
+// Mod Version: 1.1.0
 // Credits: RED4ext by WopsS.
 // ======================================================================================
 //
@@ -47,6 +47,7 @@
 #include "PatternPaint.hpp"
 #include <Windows.h>
 #include <RED4ext/RED4ext.hpp>
+#include "ReportNotes.hpp"
 #include <RED4ext/TweakDB.hpp>
 
 #include <atomic>
@@ -69,7 +70,7 @@
 namespace
 {
 // Written to the log's first line, so a tester's log names its build.
-constexpr const char* kModVersion = "1.0.0";
+constexpr const char* kModVersion = "1.1.0";
 
 // ink::WorldDynamicTextureManager
 constexpr size_t kMgrTiers = 0x00;       // tier entries, 0x18 bytes each
@@ -593,6 +594,14 @@ std::string CostSummary()
 
 extern std::atomic<uint32_t> g_frameBins[];
 extern std::atomic<uint32_t> g_frameGaps;
+extern std::atomic<uint64_t> g_frameGapMs;
+// Milliseconds the game has spent drawing frames: a gap over kFrameGapMs (a menu, a loading screen) does not count. Every wait the
+// log reports is timed with it. It moves once a frame, only with Diagnostics on, and starts at 1 because 0 means not set.
+std::atomic<ULONGLONG> g_playMs{1};
+ULONGLONG PlayMs()
+{
+    return g_playMs.load();
+}
 extern std::atomic<uint64_t> g_frameMaxUs;
 
 // Frames since the last summary: average and median time, the slowest 1% and 0.1% (the time a frame in them
@@ -611,10 +620,14 @@ std::string FrameSummary()
         sumMs += n[i] * (i + 0.5) * binMs;
     }
     const uint32_t gaps = g_frameGaps.exchange(0);
+    const uint64_t gapMs = g_frameGapMs.exchange(0);
+    const std::string paused = gapMs ? Fmt("\n  not playing for %.0f s of this summary (in a menu or loading), left out of every wait in it",
+                                           static_cast<double>(gapMs) / 1000.0)
+                                     : std::string{};
     const double maxMs = static_cast<double>(g_frameMaxUs.exchange(0)) / 1000.0;
     if (frames == 0)
     {
-        return Fmt("\n  frame time: no frames (gaps over 1 s %u)", gaps);
+        return Fmt("\n  frame time: no frames (gaps over 1 s %u)", gaps) + paused;
     }
     // The bin where the slowest share of frames starts, read from the long end.
     auto slowest = [&](double aShare)
@@ -640,7 +653,7 @@ std::string FrameSummary()
     const double avg = sumMs / frames;
     return Fmt("\n  frame time: %llu frames, average %.1f ms (%.0f fps), median %.1f ms, slowest 1%% %.1f ms, slowest 0.1%% "
                "%.1f ms; over 33 ms %llu, over 50 ms %llu, longest %.1f ms; gaps over 1 s %u",
-               frames, avg, 1000.0 / avg, slowest(0.5), slowest(0.01), slowest(0.001), over33, over50, maxMs, gaps);
+               frames, avg, 1000.0 / avg, slowest(0.5), slowest(0.01), slowest(0.001), over33, over50, maxMs, gaps) + paused;
 }
 
 // Camera position and distance scale, as the query-box cull job reads them (job +0x20, +0x30).
@@ -697,6 +710,14 @@ std::atomic<uint32_t> g_adPicks{0}, g_adRepickSame{0}, g_adRepickRespawn{0}, g_a
 // SameAdOnReturn: the ad last shown at each ad node's position, so a slot that goes live again shows it.
 // Keyed by position, not wrapper, because the wrapper is freed when its sector streams out.
 bool g_sameAdOnReturn = true;
+// OwnAdPerBoard: boards placed as copies of one node share its definition, and the game writes a board's picked ad there. A copy
+// that loads after the pick starts with that ad and joins its live instance (FindCompatibleInstance). 1 gives it a pick of its own.
+bool g_ownAdPerBoard = true;
+std::atomic<uint32_t> g_inheritedAds{0}, g_inheritedCleared{0};
+// OverrideSetAds: a board set to one ad picks from its ad list instead. 1: only when that ad is also in an ad list and not one
+// of kKeptSetAds. 2: every set ad. 0: off.
+uint32_t g_overrideSetAds = 0;
+std::atomic<uint32_t> g_setAds{0}, g_setAdsListed{0}, g_setAdsKept{0}, g_setAdsReplaced{0};
 // AnimatedAds: a pick of a static ad record shows its _Animated twin instead (the same record but for the layout
 // it loads). A twin with no layout for the board's shape leaves the static ad.
 bool g_animatedAds = true;
@@ -1186,6 +1207,7 @@ constexpr double kFrameBinMs = 0.5;
 constexpr double kFrameGapMs = 1000.0;
 std::atomic<uint32_t> g_frameBins[kFrameBins]{};
 std::atomic<uint32_t> g_frameGaps{0};
+std::atomic<uint64_t> g_frameGapMs{0}; // their length
 std::atomic<uint64_t> g_frameMaxUs{0};
 int64_t g_frameLastQpc = 0; // ad layer draw thread only
 std::atomic<uint32_t> g_bindsHeld{0}, g_bindsApplied{0}, g_bindsAtOnce{0}, g_texturesHeldBack{0}, g_texturesReturned{0};
@@ -1268,7 +1290,7 @@ std::vector<RefusedAd> g_refusedEnded; // runs that ended this window (the ad wa
 
 void NoteRedrawAnswer(const uint8_t* aInstance)
 {
-    const ULONGLONG now = GetTickCount64();
+    const ULONGLONG now = PlayMs();
     if (Read<uint32_t>(aInstance, 0x94) != 0)
     {
         ++g_redrawQueued;
@@ -1341,7 +1363,7 @@ void NoteRedrawAnswer(const uint8_t* aInstance)
 // One summary line: refusals this window, and the ads refused longest, still waiting or queued at last.
 std::string RefusedSummary()
 {
-    const ULONGLONG now = GetTickCount64();
+    const ULONGLONG now = PlayMs();
     std::vector<RefusedAd> longest;
     size_t open = 0, openResources = 0;
     {
@@ -1838,6 +1860,10 @@ std::string SharingSummary(void* aLayer, const uint8_t* aTextures, uint32_t aTex
            Fmt("\n  sharing: wrappers per instance max %u, instances whose wrappers show different ads %u; ad ids that are "
                "format records %u, other %u",
                maxWrappers, mixed, formatIds, otherIds) +
+           Fmt("; boards that loaded with another copy's ad %u, given their own pick %u", g_inheritedAds.exchange(0),
+               g_inheritedCleared.exchange(0)) +
+           Fmt("; board definitions the game sets to one ad %u (in an ad list %u, of them for a venue, district or company %u), switched to a pick %u", g_setAds.exchange(0),
+               g_setAdsListed.exchange(0), g_setAdsKept.exchange(0), g_setAdsReplaced.exchange(0)) +
            Fmt("\n  board shape: format read on %u live boards, format and mesh box run opposite ways on %u (places logged "
                "this session %zu); instances whose boards declare both orientations %u",
                boardsFormatRead, boardsAgainstMesh, g_shapeSuspectsLogged.size(), instancesMixedOrient) +
@@ -5165,7 +5191,7 @@ void NoteSpawnStep(const void* aInstance, int aStep)
     }
     if (aStep < 4 && !stretch->second.stepAt[aStep])
     {
-        stretch->second.stepAt[aStep] = GetTickCount64();
+        stretch->second.stepAt[aStep] = PlayMs();
     }
 }
 std::vector<uint32_t> g_inViewMs;
@@ -5185,7 +5211,7 @@ void NoteFallback(const void* aWrapper)
 {
     NoteSlotFallback(aWrapper);
     std::lock_guard<std::mutex> lock(g_latencyMutex);
-    g_onFallbackSince.emplace(aWrapper, GetTickCount64());
+    g_onFallbackSince.emplace(aWrapper, PlayMs());
 }
 
 void NoteLiveDistance(const void* aWrapper)
@@ -5214,7 +5240,7 @@ void NoteLive(const void* aWrapper)
     if (auto seen = g_inViewSince.find(aWrapper); seen != g_inViewSince.end())
     {
         ++g_trLive;
-        const uint32_t ms = static_cast<uint32_t>(GetTickCount64() - seen->second.since);
+        const uint32_t ms = static_cast<uint32_t>(PlayMs() - seen->second.since);
         g_inViewMs.push_back(ms);
         if (ms >= kSlowLiveMs && g_slowLive.size() < 256)
         {
@@ -5236,7 +5262,7 @@ void NoteLive(const void* aWrapper)
     if (it != g_onFallbackSince.end())
     {
         NoteLiveDistance(aWrapper);
-        g_latenciesMs.push_back(static_cast<uint32_t>(GetTickCount64() - it->second));
+        g_latenciesMs.push_back(static_cast<uint32_t>(PlayMs() - it->second));
         g_onFallbackSince.erase(it);
     }
 }
@@ -5272,7 +5298,7 @@ std::string InViewSummary()
     std::vector<uint32_t> times;
     std::vector<SlowLive> slow;
     std::vector<std::pair<ULONGLONG, InViewStretch>> waiting;
-    const ULONGLONG now = GetTickCount64();
+    const ULONGLONG now = PlayMs();
     {
         std::lock_guard<std::mutex> lock(g_latencyMutex);
         times.swap(g_inViewMs);
@@ -5330,7 +5356,7 @@ std::string LatencySummary()
         times.swap(g_latenciesMs);
         gone = g_goneOnFallback;
         g_goneOnFallback = 0;
-        const ULONGLONG now = GetTickCount64();
+        const ULONGLONG now = PlayMs();
         for (const auto& [wrapper, since] : g_onFallbackSince)
         {
             ++waiting;
@@ -5397,9 +5423,13 @@ void LayerDrawDetour(void* aLayer, const void* aContext, void* aBuilder)
                 if (ms > kFrameGapMs)
                 {
                     ++g_frameGaps;
+                    g_frameGapMs += static_cast<uint64_t>(ms);
                 }
                 else
                 {
+                    static double played = 1.0; // this thread only
+                    played += ms;
+                    g_playMs = static_cast<ULONGLONG>(played);
                     ++g_frameBins[(std::min)(static_cast<uint32_t>(ms / kFrameBinMs), kFrameBins - 1)];
                     const auto us = static_cast<uint64_t>(ms * 1000.0);
                     uint64_t top = g_frameMaxUs.load();
@@ -5496,7 +5526,7 @@ void* CreateInstanceDetour(void* aLayer, void* aOut, const void* aEntry, void* a
         return result;
     }
     ++g_createCalls;
-    const ULONGLONG now = GetTickCount64();
+    const ULONGLONG now = PlayMs();
     {
         std::lock_guard<std::mutex> latencyLock(g_latencyMutex);
         if (auto stretch = g_inViewSince.find(wrapper); stretch != g_inViewSince.end())
@@ -5991,7 +6021,7 @@ void NoteWatchedDraw(const void* aInstance)
         if (g_watchLines.fetch_add(1) < 2000)
         {
             Log(Fmt("watch: slot %p first redrawn %llu ms after its ad was set", wrapper,
-                    static_cast<unsigned long long>(GetTickCount64() - it->second)));
+                    static_cast<unsigned long long>(PlayMs() - it->second)));
         }
         g_watchAdSetAt.erase(it);
     }
@@ -6134,7 +6164,7 @@ bool CanSpawnSlot(void* aLayer, const void* aEntry)
     if (aEntry && g_diagnostics)
     {
         std::lock_guard<std::mutex> lock(g_latencyMutex);
-        const ULONGLONG now = GetTickCount64();
+        const ULONGLONG now = PlayMs();
         auto [it, fresh] = g_inViewSince.try_emplace(Read<const void*>(aEntry, 0), InViewStretch{now, now});
         if (!fresh)
         {
@@ -6683,7 +6713,7 @@ void ServeTextureDemand(void* aLayer)
     const ULONGLONG nowMs = GetTickCount64();
     if (g_diagnostics)
     {
-        UpdateLookBacks(aLayer, nowMs);
+        UpdateLookBacks(aLayer, PlayMs());
     }
     const bool scarceDue = textures && nowMs - g_lastScarceScan.load() >= kScarceScanMs;
     if (wants.empty() && !low && !scarceDue)
@@ -6826,7 +6856,7 @@ void ServeTextureDemand(void* aLayer)
             std::lock_guard<std::mutex> lock(g_releasedMutex);
             if (g_released.size() < 2048)
             {
-                g_released[loser] = ReleasedInstance{nowMs, 0, static_cast<uint8_t>(aHolder.tier),
+                g_released[loser] = ReleasedInstance{PlayMs(), 0, static_cast<uint8_t>(aHolder.tier),
                                                      static_cast<uint8_t>(aPass)};
             }
         }
@@ -7205,13 +7235,13 @@ void NoteWatchedAd(const void* aWrapper, uint64_t aAd, bool aKept)
     }
     {
         std::lock_guard<std::mutex> lock(g_watchAdMutex);
-        g_watchAdSetAt[aWrapper] = GetTickCount64();
+        g_watchAdSetAt[aWrapper] = PlayMs();
     }
     if (g_watchLines.fetch_add(1) < 2000)
     {
         Log(Fmt("watch: node (%.1f, %.1f, %.1f) ad %s (%016llx)%s", Read<float>(node, kNodePosition),
                 Read<float>(node, kNodePosition + 4), Read<float>(node, kNodePosition + 8), AdName(aAd).c_str(),
-                static_cast<unsigned long long>(aAd), aKept ? ", kept by SameAdOnReturn" : ""));
+                static_cast<unsigned long long>(aAd), aKept ? ", chosen by this mod over the game's pick" : ""));
     }
 }
 
@@ -8385,7 +8415,9 @@ constexpr size_t kLayerPendingLock = 0x180;
 constexpr size_t kLayerPending = 0x188;
 constexpr size_t kLayerPendingCount = 0x194;
 constexpr size_t kWrapperPath = 0x20;
+constexpr size_t kWrapperItem = 0x28; // the layout in that file, compared with the path by FindCompatibleInstance
 constexpr size_t kGroupToEnableOverride = 0x10; // enableOverride after adGroupTDBID, node and component alike
+constexpr size_t kGroupToOverrideAd = 0x14;     // adOverrideTDBID, the node's
 constexpr ULONGLONG kSweepMs = 500;
 constexpr uint32_t kSweepMisses = 3; // a board must be missing this many sweeps in a row
 constexpr uint32_t kRecoverTries = 4;
@@ -8457,6 +8489,135 @@ void LogRecovery(const void* aWrapper, const char* aWhy, uint64_t aAd)
             static_cast<unsigned long long>(aAd), static_cast<unsigned long long>(Read<uint64_t>(aWrapper, kWrapperPath))));
 }
 
+// True when a district's list, the city-wide list or the board's own has the ad, as itself or as its animated twin.
+bool IsListedAd(uint64_t aAd, uint64_t aGroup)
+{
+    static const auto listed = [] {
+        std::unordered_set<uint64_t> out;
+        std::vector<const char*> groups{"Adverts.AllAdvertisements", "Adverts.Spaceport"};
+        for (const auto& d : kAdDistricts)
+        {
+            if (d.group)
+            {
+                groups.push_back(d.group);
+            }
+        }
+        for (const char* group : groups)
+        {
+            for (const uint64_t ad : GroupAds(RED4ext::TweakDBID(group).value))
+            {
+                out.insert(BaseAd(ad));
+            }
+        }
+        return out;
+    }();
+    if (listed.count(BaseAd(aAd)))
+    {
+        return true;
+    }
+    const auto& own = GroupAds(aGroup);
+    return std::any_of(own.begin(), own.end(), [&](uint64_t ad) { return BaseAd(ad) == BaseAd(aAd); });
+}
+
+// OverrideSetAds 1 leaves boards set to one of these: a venue, a district, or a company with a building, shop or neon of its own near boards
+// set to its ad. The ad stays in the ad lists.
+constexpr const char* kKeptSetAds[] = {
+    "Adverts.lizzies",       "Adverts.gomorrah",      "Adverts.konpeki",         "Adverts.Pacifica_Hotels", "Adverts.Pacifica",
+    "Adverts.spaceport",     "Adverts.northoak",      "Adverts.crystal_palace",  "Adverts.Arasaka",         "Adverts.arasaka_soldier",
+    "Adverts.relic_arasaka", "Adverts.Militech",      "Adverts.Ncpd",            "Adverts.nightcorp",       "Adverts.Dynalar",
+    "Adverts.kiroshi",       "Adverts.Avante",        "Adverts.Giovanni_Brizzi", "Adverts.Caliente",        "Adverts.fuyutsuki_boombox",
+    "Adverts.Jinguji",       "Adverts.jinguji_street"};
+bool IsKeptSetAd(uint64_t aAd)
+{
+    static const auto kept = [] {
+        std::unordered_set<uint64_t> out;
+        for (const char* name : kKeptSetAds)
+        {
+            for (const char* twin : {"", "_Animated", "_animated"})
+            {
+                out.insert(RED4ext::TweakDBID((std::string(name) + twin).c_str()).value);
+            }
+        }
+        return out;
+    }();
+    return kept.count(aAd) != 0;
+}
+
+// OverrideSetAds: a board node set to one ad holds it as it loads. The board's copy is cleared so the layer picks from its list, and
+// enableOverride goes off, or the layer would not queue a board without an ad. The definition is shared, so later copies of the board
+// arrive with it off and DropInheritedAd clears theirs. A board with no list to pick from keeps its ad. Ad components, such as vending
+// machine screens, keep theirs.
+void DropSetAd(void* aWrapper)
+{
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    if ((!g_overrideSetAds && !g_diagnostics) || Read<uintptr_t>(aWrapper, 0) != base + kNodeWrapperVtableRvaEarly ||
+        Read<uint64_t>(aWrapper, kWrapperPath) == 0)
+    {
+        return;
+    }
+    const uint8_t* field = BoardGroupField(aWrapper);
+    if (!field || field[kGroupToEnableOverride] != 1)
+    {
+        return;
+    }
+    const uint64_t group = Read<uint64_t>(field, 0);
+    const uint64_t ad = Read<uint64_t>(field, kGroupToOverrideAd);
+    const bool listed = IsListedAd(ad, group);
+    const bool kept = listed && IsKeptSetAd(ad);
+    const bool replace = (g_overrideSetAds == 2 || (g_overrideSetAds == 1 && listed && !kept)) && !GroupAds(group).empty();
+    ++g_setAds;
+    g_setAdsListed += listed ? 1 : 0;
+    g_setAdsKept += kept ? 1 : 0;
+    g_setAdsReplaced += replace ? 1 : 0;
+    const auto* node = Read<const uint8_t*>(aWrapper, kWrapperNode);
+    if (g_diagnostics && node && IsWatched(node))
+    {
+        Log(Fmt("watch: slot %p at (%.1f, %.1f, %.1f) is set to ad %016llx, %s; %s", aWrapper, Read<float>(node, kNodePosition),
+                Read<float>(node, kNodePosition + 4), Read<float>(node, kNodePosition + 8), static_cast<unsigned long long>(ad),
+                kept ? "which is of a venue, district or company" : listed ? "which is in an ad list" : "which is in no ad list", replace ? "it picks its own" : "it keeps it"));
+    }
+    if (replace)
+    {
+        ClearAdOverride(aWrapper);
+        std::memset(static_cast<uint8_t*>(aWrapper) + kWrapperPath, 0, sizeof(uint64_t));
+        std::memset(static_cast<uint8_t*>(aWrapper) + kWrapperItem, 0, sizeof(uint64_t));
+    }
+}
+
+// A new board node set to no ad of its own that already holds one took it from its shared definition: another copy picked it. The board's
+// copy is cleared, so the layer picks for it. The definition is left alone, and a component ad has a definition of its own.
+void DropInheritedAd(void* aWrapper)
+{
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    if (Read<uintptr_t>(aWrapper, 0) != base + kNodeWrapperVtableRvaEarly)
+    {
+        return;
+    }
+    const uint64_t path = Read<uint64_t>(aWrapper, kWrapperPath);
+    const auto* node = Read<const uint8_t*>(aWrapper, kWrapperNode);
+    if (g_diagnostics && node && IsWatched(node))
+    {
+        Log(Fmt("watch: slot %p at (%.1f, %.1f, %.1f) loaded, already holding ad file 0x%llx", aWrapper, Read<float>(node, kNodePosition),
+                Read<float>(node, kNodePosition + 4), Read<float>(node, kNodePosition + 8), static_cast<unsigned long long>(path)));
+    }
+    if (path == 0)
+    {
+        return;
+    }
+    const uint8_t* group = BoardGroupField(aWrapper);
+    if (!group || group[kGroupToEnableOverride] != 0)
+    {
+        return;
+    }
+    ++g_inheritedAds;
+    if (g_ownAdPerBoard || (g_overrideSetAds && Read<uint64_t>(group, kGroupToOverrideAd) != 0))
+    {
+        std::memset(static_cast<uint8_t*>(aWrapper) + kWrapperPath, 0, sizeof(uint64_t));
+        std::memset(static_cast<uint8_t*>(aWrapper) + kWrapperItem, 0, sizeof(uint64_t));
+        ++g_inheritedCleared;
+    }
+}
+
 void RegisterDetour(void* aLayer, const WrapperHandle* aHandle)
 {
     void* wrapper = aHandle ? aHandle->wrapper : nullptr;
@@ -8476,6 +8637,8 @@ void RegisterDetour(void* aLayer, const WrapperHandle* aHandle)
             ++g_recoverEmpty;
             LogRecovery(wrapper, "its ad override is empty, so it takes an ad of its group", 0);
         }
+        DropSetAd(wrapper);
+        DropInheritedAd(wrapper);
     }
     Orig(g_registerOriginal, aLayer, aHandle);
 }
@@ -8823,6 +8986,8 @@ void ReadRuntimeSettings()
     g_ignoreOcclusion = GetPrivateProfileIntW(L"Ads", L"IgnoreOcclusion", 0, ini) != 0;
     g_retryRefusedBoxes = GetPrivateProfileIntW(L"Ads", L"RetryRefusedBoxes", 1, ini) != 0;
     g_sameAdOnReturn = GetPrivateProfileIntW(L"Ads", L"SameAdOnReturn", 1, ini) != 0;
+    g_ownAdPerBoard = GetPrivateProfileIntW(L"Ads", L"OwnAdPerBoard", 1, ini) != 0;
+    g_overrideSetAds = (std::min)(GetPrivateProfileIntW(L"Ads", L"OverrideSetAds", 0, ini), 2u);
     g_animatedAds = GetPrivateProfileIntW(L"Ads", L"AnimatedAds", 1, ini) != 0;
     g_adVariety = GetPrivateProfileIntW(L"Ads", L"AdVariety", 1, ini) != 0;
     g_testPattern = GetPrivateProfileIntW(L"Ads", L"TestPattern", 0, ini) != 0;
@@ -8904,12 +9069,12 @@ void MaybeReloadSettings()
 
 std::string SettingsText()
 {
-    return Fmt("Diagnostics %d, LiveAdCap %u, LiveAdTarget %u, LiveSignCap %u, SignMinSize %u, PoolSize %u, UpdateBudget %u, AnimateAbove %.1f, AnimatedAds %d, AdVariety %d, UnusedAds %d, TestPattern %d, EffectTextures %u, DistrictGroups %d, RecoverStuckAds %d, RetryRefusedBoxes %d, SameAdOnReturn %d, ShrinkTextures %d, "
+    return Fmt("Diagnostics %d, LiveAdCap %u, LiveAdTarget %u, LiveSignCap %u, SignMinSize %u, PoolSize %u, UpdateBudget %u, AnimateAbove %.1f, AnimatedAds %d, AdVariety %d, UnusedAds %d, TestPattern %d, EffectTextures %u, DistrictGroups %d, RecoverStuckAds %d, RetryRefusedBoxes %d, SameAdOnReturn %d, OwnAdPerBoard %d, OverrideSetAds %u, ShrinkTextures %d, "
                "DrawBeforeShow %d, RedrawNewFirst %d, RedrawsPerFrame %u, RedrawsPerFrameMax %u, SpawnsPerFrame %u, "
                "IgnoreOcclusion %d, Watch (%.1f, %.1f, %.1f) radius %.1f",
                g_diagnostics ? 1 : 0, g_liveAdCapSetting, g_liveAdTarget, g_liveSignCapSetting,
                g_signFloorTier.load() <= kLowestTier ? (kTopSize >> g_signFloorTier.load()) : 0u, g_poolSizeSetting, g_updateBudget, g_animateAboveSetting, g_animatedAds ? 1 : 0, g_adVariety ? 1 : 0, g_unusedAds ? 1 : 0, g_testPattern ? 1 : 0, g_effectTextures, g_districtGroups ? 1 : 0, g_recoverStuckAds ? 1 : 0, g_retryRefusedBoxes ? 1 : 0,
-               g_sameAdOnReturn ? 1 : 0, g_shrinkTextures ? 1 : 0, g_drawBeforeShow ? 1 : 0, g_redrawNewFirst ? 1 : 0,
+               g_sameAdOnReturn ? 1 : 0, g_ownAdPerBoard ? 1 : 0, g_overrideSetAds, g_shrinkTextures ? 1 : 0, g_drawBeforeShow ? 1 : 0, g_redrawNewFirst ? 1 : 0,
                g_redrawsPerFrame, g_redrawsPerFrameMax, g_spawnsPerFrame, g_ignoreOcclusion ? 1 : 0,
                g_watch[0], g_watch[1], g_watch[2], g_watchRadius);
 }
@@ -9132,7 +9297,7 @@ RED4EXT_C_EXPORT void RED4EXT_CALL Query(RED4ext::v1::PluginInfo* aInfo)
 {
     aInfo->name = L"AdSystemOverhaul";
     aInfo->author = L"Spuddeh";
-    aInfo->version = RED4EXT_V1_SEMVER(1, 0, 0);
+    aInfo->version = RED4EXT_V1_SEMVER(1, 1, 0);
     aInfo->runtime = RED4EXT_V1_RUNTIME_VERSION_INDEPENDENT;
     aInfo->sdk = RED4EXT_V1_SDK_VERSION_CURRENT;
 }
@@ -9183,6 +9348,7 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle aHandle,
                 g_diagnostics = GetPrivateProfileIntW(L"Plugin", L"Diagnostics", 0, path.c_str()) != 0;
             }
         }
+        Log(ReportNotes(aSdk, "Ad System Overhaul", kModVersion, g_diagnostics));
         // Hooks prefixed with g_diagnostics only feed the log: the mod works the same without them.
         Hook(kInitialize, reinterpret_cast<void*>(&InitializeDetour), reinterpret_cast<void**>(&g_initializeOriginal));
         Hook(kUploadTexture, reinterpret_cast<void*>(&UploadTextureDetour), reinterpret_cast<void**>(&g_uploadTextureOriginal));

@@ -1,4 +1,4 @@
-Ad System Overhaul 1.0.0
+Ad System Overhaul 1.1.0
 
 Keeps world ads showing the live ad instead of the blurry district fallback image, and draws ads and street signs at a resolution matched to your screen.
 
@@ -17,7 +17,7 @@ Upgrading from an Advert Resolution test build: delete the red4ext/plugins/Adver
 
 Other ad mods
 - Enable Advert Animations is not needed: AnimatedAds does the same. Remove it, otherwise AnimatedAds=0 does not turn animations off.
-- World Advert Configurator is not needed for ad variety or district ads (AdVariety and DistrictGroups). If you keep it, set its distance to 1: at its default of 5, boards load far past the point where the game swaps in their low detail stand-in, and the two flicker against each other.
+- World Advert Configurator is not needed for ad variety or district ads (AdVariety and DistrictGroups). If you keep it, set its distance to 1: at its default of 5, boards load far past the point where the game swaps in their low detail stand-in, and the two flicker against each other. Its Override Randomizer option also replaces every ad the game sets on a board, venue and company ads included. Turn it off and reload your save if you want OverrideSetAds to decide.
 
 Below 1440p
 At a window height under 1440, the game uses half-size ad images. Always Best Quality makes it use the full-size ones. At 1440p and above the game already uses the full-size images.
@@ -38,6 +38,8 @@ Saved changes apply while the game runs, except Diagnostics, PoolSize, TileBudge
 - DistrictGroups: 1 gives a board placed with another district's ads the ads, district image and tint of the district it stands in. Boards on the city-wide list and boards set to one ad keep theirs. Changes apply to boards that load after them.
 - RecoverStuckAds: 1 gives an ad to boards the game gives up on and leaves on the blurry district image: boards set to show a single ad with none filled in, boards set to a Kiroshi or All Foods ad the game does not have, and ads whose file or layout is missing. 0 leaves them blurry, as the game does.
 - SameAdOnReturn: 1 shows the same ad again when an ad that went back to the fallback image goes live again. 0 lets the game pick a new one each time.
+- OwnAdPerBoard: 1 lets boards the game places as copies of one board, such as a bank of screens, each pick their own ad. More ads are live at once. 0 lets a copy that loads later show the same ad, as the game does. Boards set to one ad keep it.
+- OverrideSetAds: 1 lets boards the game sets to one ad, such as walls of the same drink ad, pick from their ad list instead. Ads for a venue, district or company with a place of its own (Lizzie's, Arasaka, Dynalar) stay, and so do ads in no list, such as a shop's own. A mission board set to an ordinary ad changes. 2 changes all of them, so a shop, venue or mission can show the wrong ad. Vending machines keep theirs. Off by default.
 - ShrinkTextures: 1 moves an ad on screen to a smaller texture when it needs one two or more sizes smaller and another ad on screen needs the size it holds.
 - DrawBeforeShow: 1 shows an ad's new texture only once the ad has been drawn into it.
 - RedrawNewFirst: 1 draws an ad or street sign that comes into view before the others waiting.
