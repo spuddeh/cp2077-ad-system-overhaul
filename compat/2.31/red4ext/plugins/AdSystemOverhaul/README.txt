@@ -1,4 +1,4 @@
-Ad System Overhaul 1.1.0.231 for game 2.31
+Ad System Overhaul 1.2.0.231 for game 2.31
 
 Keeps world ads showing the live ad instead of the blurry district fallback image, and draws ads and street signs at a resolution matched to your screen.
 
@@ -13,7 +13,6 @@ Extract into the game folder, or install the zip with a mod manager. The plugin 
 - AdSystemOverhaul_AdFixes.archive: fixes mistakes in the game's own ads. The Burrito XXL end card no longer runs off tall screens.
 - AdSystemOverhaul_DuplicateBoards.xl: removes 33 extra copies of ad boards the game places more than once in the same spot.
 The optional "Typo" Fix download adds AdSystemOverhaul_TypoFix.archive: it fixes a typo I found in some ads while working on this.
-Each file works without the others.
 Upgrading from an Advert Resolution test build: delete the red4ext/plugins/AdvertResolution folder and the three AdvertResolution_ files in archive/pc/mod. While that folder is there, this mod hooks nothing and says so in its log.
 
 Other ad mods
@@ -53,7 +52,7 @@ Saved changes apply while the game runs, except Diagnostics, PoolSize, TileBudge
 - SignMinSize: the smallest texture a street sign uses, in pixels. 256 by default, so signs should stay readable when you drive past. 0 uses the size the game picks.
 
 Reporting
-Set Diagnostics=1, play until it happens, then send the newest adsystemoverhaul log from red4ext/logs in the game folder. With MO2 it is in the overwrite folder.
+Set Diagnostics=1 in the ini, restart the game, play until it happens, then send the newest adsystemoverhaul log from red4ext/logs in the game folder. With MO2 it is in the overwrite folder.
 If an ad still looks blurry or flickers, say where it was and include a screenshot.
 Expected: ArchiveXL writes a few [error] lines naming AdSystemOverhaul_DuplicateBoards.xl to its log. The file covers the game with and without Phantom Liberty, and the entries for the other one are skipped.
 If a board still flickers between two different ads, send its location (the teleport line from the CET console or World Builder) and a short video.

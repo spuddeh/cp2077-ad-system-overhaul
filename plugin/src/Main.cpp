@@ -3,7 +3,7 @@
 // Author: Spuddeh
 // Description: Draws world ads into larger render textures, and logs how the textures are
 //              handed out.
-// Mod Version: 1.1.0
+// Mod Version: 1.2.0
 // Credits: RED4ext by WopsS.
 // ======================================================================================
 //
@@ -46,6 +46,7 @@
 #include "PatternPaint.hpp"
 #include <Windows.h>
 #include <RED4ext/RED4ext.hpp>
+#include "Menu.hpp"
 #include "ReportNotes.hpp"
 #include <RED4ext/TweakDB.hpp>
 
@@ -56,6 +57,7 @@
 #include <cmath>
 #include <intrin.h>
 #include <algorithm>
+#include <array>
 #include <set>
 #include <tuple>
 #include <random>
@@ -69,7 +71,7 @@
 namespace
 {
 // Written to the log's first line, so a tester's log names its build.
-constexpr const char* kModVersion = "1.1.0";
+constexpr const char* kModVersion = "1.2.0";
 
 // ink::WorldDynamicTextureManager
 constexpr size_t kMgrTiers = 0x00;       // tier entries, 0x18 bytes each
@@ -764,6 +766,7 @@ std::atomic<uint32_t> g_setAds{0}, g_setAdsListed{0}, g_setAdsKept{0}, g_setAdsR
 // it loads). A twin with no layout for the board's shape leaves the static ad.
 bool g_animatedAds = true;
 std::atomic<uint32_t> g_adAnimated{0}, g_adAnimatedRefused{0}, g_adBrokenTwin{0};
+std::atomic<uint32_t> g_adUnlisted{0}; // remembered ads dropped because the board's list no longer has them
 // AdVariety: the plugin picks each new ad instead of the game: every ad of the board's group once, the one whose
 // closest copy is farthest away first, an ad already shown on a board nearby last. DistrictGroups: a board on a district's ad group takes the group of the district it
 // stands in. Either switch on replaces the game's pick.
@@ -2904,10 +2907,10 @@ void LogSummary(const void* aManager)
                 g_compBoxAccepted.exchange(0), g_compBoxRefused.exchange(0), g_compBoxNoAnswer.exchange(0));
     text += LatencySummary();
     text += Fmt("\n  ad picks: %u; same slot again: same ad %u, different ad after the fallback %u, different ad "
-                "while live %u; kept by SameAdOnReturn %u; shown animated in place of static %u (twin refused by the "
+                "while live %u; kept by SameAdOnReturn %u, no longer listed %u; shown animated in place of static %u (twin refused by the "
                 "board's shape %u); missing animated layout sent to the static ad %u; plugin picks %u (%u of an unused ad; a nearby repeat avoided %u, every ad already nearby %u, left to the game %u); boards switched to their district's group %u",
                 g_adPicks.exchange(0), g_adRepickSame.exchange(0), g_adRepickRespawn.exchange(0),
-                g_adRepickLive.exchange(0), g_adKept.exchange(0), g_adAnimated.exchange(0),
+                g_adRepickLive.exchange(0), g_adKept.exchange(0), g_adUnlisted.exchange(0), g_adAnimated.exchange(0),
                 g_adAnimatedRefused.exchange(0), g_adBrokenTwin.exchange(0), g_varietyPicks.exchange(0), g_varietyUnused.exchange(0),
                 g_varietyAvoided.exchange(0), g_varietyAllNearby.exchange(0), g_varietyToGame.exchange(0),
                 g_districtSwitched.exchange(0));
@@ -7527,9 +7530,21 @@ constexpr std::pair<const char*, const char*> kBrokenTwins[] = {
     {"Adverts.tampons_animated", "Adverts.tampons"},
 };
 
-// Finished ads no ad group of the game lists, so no board ever shows them. UnusedAds adds them to the district groups and
-// the city-wide one. A board whose shape an ad has no layout for skips it, as for any listed ad.
-constexpr const char* kUnusedAds[] = {"Adverts.football_animated", "Adverts.skull_Animated"};
+// Finished ads no ad group of the game lists, so no board ever shows them. UnusedAds adds each to the city-wide group and to
+// its own district groups. Most of the game's ads are in 4 to 6 district groups: an ad in all of them comes up more than any
+// other. A board whose shape an ad has no layout for skips it, as for any listed ad. Football has only the 3.3x1 layout, so
+// its districts are ones with many boards of that shape.
+struct UnusedAd
+{
+    const char* name;
+    std::array<const char*, 5> districts;
+};
+constexpr UnusedAd kUnusedAds[] = {
+    {"Adverts.football_animated",
+     {"Adverts.SantoDomingo", "Adverts.Rancho", "Adverts.VistaDelRay", "Adverts.CharterHill", "Adverts.Glen"}},
+    {"Adverts.skull_Animated",
+     {"Adverts.NorthIndustrial", "Adverts.Kabuki", "Adverts.LittleChina", "Adverts.SantoDomingo", "Adverts.Glen"}},
+};
 
 // TestPattern: the ads shown on every board in place of the game's, a still one and a moving one. Their files are in the
 // plugin's own archive.
@@ -7824,6 +7839,66 @@ uint64_t DistrictGroupAt(float aX, float aY)
     return 0;
 }
 
+// Still ads other mods add and their animated versions, found by name: the still ad's id with _Animated or _animated on the
+// end. GroupAds adds the pairs of every list it reads.
+std::mutex g_addedTwinMutex;
+std::unordered_map<uint64_t, uint64_t> g_addedTwins;  // still -> animated
+std::unordered_map<uint64_t, uint64_t> g_addedStills; // animated -> still
+
+void NoteAddedTwin(uint64_t aAd)
+{
+    static const auto known = [] {
+        std::unordered_set<uint64_t> out;
+        for (const auto& [from, to] : kAnimatedTwins)
+        {
+            out.insert({RED4ext::TweakDBID(from).value, RED4ext::TweakDBID(to).value});
+        }
+        for (const auto& [from, to] : kBrokenTwins)
+        {
+            out.insert({RED4ext::TweakDBID(from).value, RED4ext::TweakDBID(to).value});
+        }
+        return out;
+    }();
+    auto* db = RED4ext::TweakDB::Get();
+    if (!db || known.count(aAd))
+    {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_addedTwinMutex);
+        if (g_addedTwins.count(aAd))
+        {
+            return;
+        }
+    }
+    for (const char* ending : {"_Animated", "_animated"})
+    {
+        const RED4ext::TweakDBID twin(RED4ext::TweakDBID(aAd), ending);
+        if (!db->GetRecord(twin))
+        {
+            continue;
+        }
+        {
+            std::lock_guard<std::mutex> lock(g_addedTwinMutex);
+            g_addedTwins[aAd] = twin.value;
+            g_addedStills[twin.value] = aAd;
+        }
+        if (g_diagnostics)
+        {
+            Log(Fmt("ad pair found by name: %s (%016llx) and %016llx", AdName(aAd).c_str(), static_cast<unsigned long long>(aAd),
+                    static_cast<unsigned long long>(twin.value)));
+        }
+        return;
+    }
+}
+
+uint64_t AddedTwin(const std::unordered_map<uint64_t, uint64_t>& aPairs, uint64_t aAd)
+{
+    std::lock_guard<std::mutex> lock(g_addedTwinMutex);
+    const auto it = aPairs.find(aAd);
+    return it != aPairs.end() ? it->second : 0;
+}
+
 // The id a pick should try first in place of aAd, or 0 to keep it. aAnimated says the id is an _Animated twin.
 uint64_t AdReplacement(uint64_t aAd, bool& aAnimated)
 {
@@ -7851,6 +7926,11 @@ uint64_t AdReplacement(uint64_t aAd, bool& aAnimated)
             aAnimated = true;
             return it->second;
         }
+        if (const uint64_t twin = AddedTwin(g_addedTwins, aAd))
+        {
+            aAnimated = true;
+            return twin;
+        }
     }
     return 0;
 }
@@ -7870,8 +7950,12 @@ uint64_t BaseAd(uint64_t aAd)
         }
         return out;
     }();
-    auto it = table.find(aAd);
-    return it != table.end() ? it->second : aAd;
+    if (auto it = table.find(aAd); it != table.end())
+    {
+        return it->second;
+    }
+    const uint64_t still = AddedTwin(g_addedStills, aAd);
+    return still ? still : aAd;
 }
 
 // A board's world position and size (the larger side of its mesh box; 2 m for a component ad, which has no box).
@@ -7956,22 +8040,30 @@ bool IsUnshowableAd(uint64_t aAd, uint32_t aShape)
     return it != g_unshowableShapes.end() && (it->second & aShape) != 0;
 }
 
-bool IsDistrictGroup(uint64_t aGroup);
-
 // The distinct ads of an ad group and the groups it includes, an ad and its animated twin once, each as the first id
-// the group lists for it, and kUnusedAds when the group is a district's or the city-wide one.
-const std::vector<uint64_t>& GroupAds(uint64_t aGroup)
+// the group lists for it, and those of kUnusedAds that belong in the group. Other mods change the lists while the game runs
+// (Advert Controller), so a list is read again once it is a second old.
+using AdList = std::shared_ptr<const std::vector<uint64_t>>;
+AdList GroupAds(uint64_t aGroup)
 {
+    struct Entry
+    {
+        AdList ads;
+        ULONGLONG readAt = 0;
+    };
+    constexpr ULONGLONG kKeepMs = 1000;
     static std::mutex mutex;
-    static std::unordered_map<uint64_t, std::vector<uint64_t>> caches[2];
+    static std::unordered_map<uint64_t, Entry> caches[2];
     const bool unused = g_unusedAds;
     auto& cache = caches[unused ? 1 : 0];
     std::lock_guard<std::mutex> lock(mutex);
-    if (auto it = cache.find(aGroup); it != cache.end())
+    auto& entry = cache[aGroup];
+    const ULONGLONG now = GetTickCount64();
+    if (entry.ads && now - entry.readAt < kKeepMs)
     {
-        return it->second;
+        return entry.ads;
     }
-    std::vector<uint64_t> ads;
+    std::vector<uint64_t> ads, listed;
     std::unordered_set<uint64_t> seen, groups;
     auto* db = RED4ext::TweakDB::Get();
     std::vector<uint64_t> pending{aGroup};
@@ -7988,10 +8080,8 @@ const std::vector<uint64_t>& GroupAds(uint64_t aGroup)
         {
             for (const auto& id : list)
             {
-                if (seen.insert(BaseAd(id.value)).second)
-                {
-                    ads.push_back(id.value);
-                }
+                NoteAddedTwin(id.value);
+                listed.push_back(id.value);
             }
         }
         RED4ext::DynArray<RED4ext::TweakDBID> included;
@@ -8003,19 +8093,47 @@ const std::vector<uint64_t>& GroupAds(uint64_t aGroup)
             }
         }
     }
-    static const uint64_t cityWide = RED4ext::TweakDBID("Adverts.AllAdvertisements").value;
-    if (unused && !ads.empty() && (aGroup == cityWide || IsDistrictGroup(aGroup)))
+    // Once every pair is known: a list may name the animated version first.
+    for (const uint64_t id : listed)
     {
-        for (const char* name : kUnusedAds)
+        if (seen.insert(BaseAd(id)).second)
         {
-            const uint64_t id = RED4ext::TweakDBID(name).value;
-            if (db && db->GetRecord(RED4ext::TweakDBID(id)) && seen.insert(BaseAd(id)).second)
+            ads.push_back(id);
+        }
+    }
+    static const uint64_t cityWide = RED4ext::TweakDBID("Adverts.AllAdvertisements").value;
+    if (unused && !ads.empty())
+    {
+        for (const auto& extra : kUnusedAds)
+        {
+            const bool here = aGroup == cityWide ||
+                                std::any_of(extra.districts.begin(), extra.districts.end(), [aGroup](const char* aName) {
+                                    return RED4ext::TweakDBID(aName).value == aGroup;
+                                });
+            const uint64_t id = RED4ext::TweakDBID(extra.name).value;
+            if (here && db && db->GetRecord(RED4ext::TweakDBID(id)) && seen.insert(BaseAd(id)).second)
             {
                 ads.push_back(id);
             }
         }
     }
-    return cache.emplace(aGroup, std::move(ads)).first->second;
+    entry.readAt = now;
+    if (!entry.ads || *entry.ads != ads)
+    {
+        if (entry.ads && g_diagnostics)
+        {
+            Log(Fmt("ad list %016llx changed: %zu ads, was %zu", static_cast<unsigned long long>(aGroup), ads.size(), entry.ads->size()));
+        }
+        entry.ads = std::make_shared<const std::vector<uint64_t>>(std::move(ads));
+    }
+    return entry.ads;
+}
+
+// True when the list has the ad, as itself or as its animated or still version.
+bool InList(const std::vector<uint64_t>& aAds, uint64_t aAd)
+{
+    const uint64_t base = BaseAd(aAd);
+    return std::any_of(aAds.begin(), aAds.end(), [base](uint64_t ad) { return BaseAd(ad) == base; });
 }
 
 // The district groups the district fix switches, and CDPR's two test groups. AllAdvertisements and special groups
@@ -8167,7 +8285,8 @@ void AcquireAdDetour(void* aLayer, void* aWrapperPtr)
     reinterpret_cast<uint64_t* (*)(void*, uint64_t*)>(vtable[kWrapperGetGroupSlot / 8])(wrapper, &group);
     LiveBoard self{};
     const bool placed = BoardPlace(wrapper, self.x, self.y, self.z, self.size);
-    const auto& ads = GroupAds(group);
+    const AdList list = GroupAds(group);
+    const auto& ads = *list;
     if (ads.empty())
     {
         ++g_varietyToGame;
@@ -8221,9 +8340,9 @@ void AcquireAdDetour(void* aLayer, void* aWrapperPtr)
         {
             reinterpret_cast<void (*)(void*)>(vtable[kWrapperRefreshSlot / 8])(wrapper);
             ++g_varietyPicks;
-            for (const char* name : kUnusedAds)
+            for (const auto& extra : kUnusedAds)
             {
-                g_varietyUnused += ad == RED4ext::TweakDBID(name).value ? 1 : 0;
+                g_varietyUnused += ad == RED4ext::TweakDBID(extra.name).value ? 1 : 0;
             }
             if (anyFree && order.back().room < 0)
             {
@@ -8304,6 +8423,16 @@ bool SetAdWith(void* aWrapper, const uint64_t* aAd, uint64_t aPlace, SetAdFn aOr
         if (recover && IsUnshowableAd(remembered, shape))
         {
             remembered = 0;
+        }
+        // An ad its board's list no longer has, such as one switched off in another mod's menu, does not come back.
+        uint64_t group = 0;
+        const auto* vtable = Read<const uintptr_t*>(aWrapper, 0);
+        reinterpret_cast<uint64_t* (*)(void*, uint64_t*)>(vtable[kWrapperGetGroupSlot / 8])(aWrapper, &group);
+        const AdList list = GroupAds(group);
+        if (remembered && !list->empty() && !InList(*list, remembered))
+        {
+            remembered = 0;
+            ++g_adUnlisted;
         }
     }
     uint64_t shown = chosen;
@@ -8554,7 +8683,8 @@ bool IsListedAd(uint64_t aAd, uint64_t aGroup)
         }
         for (const char* group : groups)
         {
-            for (const uint64_t ad : GroupAds(RED4ext::TweakDBID(group).value))
+            const AdList ads = GroupAds(RED4ext::TweakDBID(group).value);
+            for (const uint64_t ad : *ads)
             {
                 out.insert(BaseAd(ad));
             }
@@ -8565,8 +8695,7 @@ bool IsListedAd(uint64_t aAd, uint64_t aGroup)
     {
         return true;
     }
-    const auto& own = GroupAds(aGroup);
-    return std::any_of(own.begin(), own.end(), [&](uint64_t ad) { return BaseAd(ad) == BaseAd(aAd); });
+    return InList(*GroupAds(aGroup), aAd);
 }
 
 // OverrideSetAds 1 leaves boards set to one of these: a venue, a district, or a company with a building, shop or neon of its own near boards
@@ -8614,7 +8743,7 @@ void DropSetAd(void* aWrapper)
     const uint64_t ad = Read<uint64_t>(field, kGroupToOverrideAd);
     const bool listed = IsListedAd(ad, group);
     const bool kept = listed && IsKeptSetAd(ad);
-    const bool replace = (g_overrideSetAds == 2 || (g_overrideSetAds == 1 && listed && !kept)) && !GroupAds(group).empty();
+    const bool replace = (g_overrideSetAds == 2 || (g_overrideSetAds == 1 && listed && !kept)) && !GroupAds(group)->empty();
     ++g_setAds;
     g_setAdsListed += listed ? 1 : 0;
     g_setAdsKept += kept ? 1 : 0;
@@ -9021,10 +9150,23 @@ void WriteCapCheck()
     }
 }
 
+
 // Every setting as the plugin holds it, for the log's first line and each reload.
 std::string SettingsText();
 
-// The settings that take effect while the game runs. Re-read whenever the ini file changes.
+// A setting: from the in-game menu when Mod Settings is installed and the menu has it, otherwise from the ini.
+UINT Setting(const wchar_t* aSection, const char* aKey, int aDefault)
+{
+    int32_t value = 0;
+    if (menu::Get(aKey, value))
+    {
+        return static_cast<UINT>(value);
+    }
+    const std::string key(aKey);
+    return GetPrivateProfileIntW(aSection, std::wstring(key.begin(), key.end()).c_str(), aDefault, g_iniPath.c_str());
+}
+
+// The settings that take effect while the game runs. Re-read whenever the ini file or the menu changes.
 void ReadRuntimeSettings()
 {
     const wchar_t* ini = g_iniPath.c_str();
@@ -9035,21 +9177,24 @@ void ReadRuntimeSettings()
     }
     g_ignoreOcclusion = GetPrivateProfileIntW(L"Ads", L"IgnoreOcclusion", 0, ini) != 0;
     g_retryRefusedBoxes = GetPrivateProfileIntW(L"Ads", L"RetryRefusedBoxes", 1, ini) != 0;
-    g_sameAdOnReturn = GetPrivateProfileIntW(L"Ads", L"SameAdOnReturn", 1, ini) != 0;
-    g_ownAdPerBoard = GetPrivateProfileIntW(L"Ads", L"OwnAdPerBoard", 1, ini) != 0;
-    g_overrideSetAds = (std::min)(GetPrivateProfileIntW(L"Ads", L"OverrideSetAds", 0, ini), 2u);
-    g_animatedAds = GetPrivateProfileIntW(L"Ads", L"AnimatedAds", 1, ini) != 0;
-    g_adVariety = GetPrivateProfileIntW(L"Ads", L"AdVariety", 1, ini) != 0;
-    g_testPattern = GetPrivateProfileIntW(L"Ads", L"TestPattern", 0, ini) != 0;
-    g_unusedAds = GetPrivateProfileIntW(L"Ads", L"UnusedAds", 1, ini) != 0;
-    g_districtGroups = GetPrivateProfileIntW(L"Ads", L"DistrictGroups", 1, ini) != 0;
+    g_sameAdOnReturn = Setting(L"Ads", "SameAdOnReturn", 1) != 0;
+    g_ownAdPerBoard = Setting(L"Ads", "OwnAdPerBoard", 1) != 0;
+    g_overrideSetAds = (std::min)(Setting(L"Ads", "OverrideSetAds", 0), 2u);
+    g_animatedAds = Setting(L"Ads", "AnimatedAds", 1) != 0;
+    g_adVariety = Setting(L"Ads", "AdVariety", 1) != 0;
+    g_testPattern = Setting(L"Ads", "TestPattern", 0) != 0;
+    g_unusedAds = Setting(L"Ads", "UnusedAds", 1) != 0;
+    g_districtGroups = Setting(L"Ads", "DistrictGroups", 1) != 0;
     g_recoverStuckAds = GetPrivateProfileIntW(L"Ads", L"RecoverStuckAds", 1, ini) != 0;
     g_shrinkTextures = GetPrivateProfileIntW(L"Ads", L"ShrinkTextures", 1, ini) != 0;
     g_redrawNewFirst = GetPrivateProfileIntW(L"Ads", L"RedrawNewFirst", 1, ini) != 0;
     g_drawBeforeShow = GetPrivateProfileIntW(L"Ads", L"DrawBeforeShow", 1, ini) != 0;
     wchar_t buffer[64] = {};
     GetPrivateProfileStringW(L"Ads", L"AnimateAbove", L"0", buffer, 64, ini);
-    g_animateAboveSetting = (std::max)(0.0f, (std::min)(100.0f, static_cast<float>(_wtof(buffer))));
+    int32_t percent = 0;
+    g_animateAboveSetting = menu::Get("AnimateAbove", percent)
+                                ? static_cast<float>(percent)
+                                : (std::max)(0.0f, (std::min)(100.0f, static_cast<float>(_wtof(buffer))));
     if (g_animateAbove)
     {
         *g_animateAbove = g_animateAboveSetting;
@@ -9067,13 +9212,18 @@ void ReadRuntimeSettings()
     g_redrawsPerFrame = redraws < 1 ? 1 : (redraws > 128 ? 128 : redraws);
     UINT redrawsMax = GetPrivateProfileIntW(L"Ads", L"RedrawsPerFrameMax", 255, ini);
     g_redrawsPerFrameMax = redrawsMax < 1 ? 1 : (redrawsMax > 255 ? 255 : redrawsMax); // the layer's budget is one byte
-    UINT cap = GetPrivateProfileIntW(L"Ads", L"LiveAdCap", kDefaultLiveAdCap, ini);
+    UINT cap = Setting(L"Ads", "LiveAdCap", kDefaultLiveAdCap);
     g_liveAdCapSetting = cap < 8 ? 8 : (cap > kMaxLiveAdCap ? kMaxLiveAdCap : cap);
     const UINT target = GetPrivateProfileIntW(L"Ads", L"LiveAdTarget", 300, ini);
     g_liveAdTarget = target == 0 ? 0 : (std::max)(kLiveAdTargetBand + 8, (std::min)(target, g_liveAdCapSetting));
-    UINT signs = GetPrivateProfileIntW(L"Signs", L"LiveSignCap", kDefaultLiveSignCap, ini);
+    UINT signs = Setting(L"Signs", "LiveSignCap", kDefaultLiveSignCap);
     g_liveSignCapSetting = signs < 8 ? 8 : (signs > 255 ? 255 : signs);
-    const UINT signMin = GetPrivateProfileIntW(L"Signs", L"SignMinSize", 256, ini);
+    UINT signMin = GetPrivateProfileIntW(L"Signs", L"SignMinSize", 256, ini);
+    int32_t choice = 0;
+    if (menu::Get("SignMinSize", choice)) // 0 the game's own size, then 32 and up
+    {
+        signMin = choice == 0 ? 0 : 16u << choice;
+    }
     uint32_t floorTier = kLowestTier + 1;
     for (uint32_t i = 0; i <= kLowestTier && signMin > 0; ++i)
     {
@@ -9086,19 +9236,19 @@ void ReadRuntimeSettings()
     g_signFloorTier = floorTier;
 }
 
-// Every 2 s: when the ini has been saved since it was read, apply it to the running game. The caps
-// are written into the live layers.
+// Applies a change made in the menu at once, and every 2 s an ini saved since it was read. The caps are written into the live layers.
 void MaybeReloadSettings()
 {
     const ULONGLONG now = GetTickCount64();
-    if (g_iniPath.empty() || now < g_nextIniCheck)
+    const bool fromMenu = menu::g_changed.load(std::memory_order_relaxed) && menu::g_changed.exchange(false);
+    if (g_iniPath.empty() || (!fromMenu && now < g_nextIniCheck))
     {
         return;
     }
     g_nextIniCheck = now + 2000;
     WIN32_FILE_ATTRIBUTE_DATA attributes{};
-    if (!GetFileAttributesExW(g_iniPath.c_str(), GetFileExInfoStandard, &attributes) ||
-        CompareFileTime(&attributes.ftLastWriteTime, &g_iniWritten) == 0)
+    if (!fromMenu && (!GetFileAttributesExW(g_iniPath.c_str(), GetFileExInfoStandard, &attributes) ||
+                      CompareFileTime(&attributes.ftLastWriteTime, &g_iniWritten) == 0))
     {
         return;
     }
@@ -9286,6 +9436,11 @@ uint32_t ReadLiveAdCap()
         g_tileBudget = GetPrivateProfileIntW(L"Ads", L"TileBudget", 1, ini.c_str()) != 0;
         g_poolSizeSetting = _wcsicmp(size, L"Small") == 0 ? 1 : _wcsicmp(size, L"Medium") == 0 ? 2
                           : _wcsicmp(size, L"Large") == 0  ? 3 : 0;
+        int32_t page = 0;
+        if (menu::Get("PoolSize", page)) // the same order: Auto, Small, Medium, Large
+        {
+            g_poolSizeSetting = static_cast<uint32_t>(page);
+        }
         PlanPool(GetPrivateProfileIntW(L"Debug", L"PoolScreenW", 0, ini.c_str()),
                  GetPrivateProfileIntW(L"Debug", L"PoolScreenH", 0, ini.c_str()));
     }
@@ -9347,7 +9502,7 @@ RED4EXT_C_EXPORT void RED4EXT_CALL Query(RED4ext::v1::PluginInfo* aInfo)
 {
     aInfo->name = L"AdSystemOverhaul";
     aInfo->author = L"Spuddeh";
-    aInfo->version = RED4EXT_V1_SEMVER(1, 1, 0);
+    aInfo->version = RED4EXT_V1_SEMVER(1, 2, 0);
     aInfo->runtime = RED4EXT_V1_RUNTIME_VERSION_INDEPENDENT;
     aInfo->sdk = RED4EXT_V1_SDK_VERSION_CURRENT;
 }
@@ -9390,10 +9545,16 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle aHandle,
                     Log(Fmt("Ad System Overhaul %s: Enabled=0 in the ini, nothing hooked or patched", kModVersion));
                     break;
                 }
-                g_diagnostics = GetPrivateProfileIntW(L"Plugin", L"Diagnostics", 0, path.c_str()) != 0;
+                g_iniPath = path;
+                menu::ReadSaved();
+                g_diagnostics = Setting(L"Plugin", "Diagnostics", 0) != 0;
             }
         }
         Log(ReportNotes(aSdk, "Ad System Overhaul", kModVersion, g_diagnostics));
+        if (menu::g_installed)
+        {
+            RED4ext::CRTTISystem::Get()->AddPostRegisterCallback(&menu::AddPage);
+        }
         // Hooks prefixed with g_diagnostics only feed the log: the mod works the same without them.
         Hook(kInitialize, reinterpret_cast<void*>(&InitializeDetour), reinterpret_cast<void**>(&g_initializeOriginal));
         Hook(kUploadTexture, reinterpret_cast<void*>(&UploadTextureDetour), reinterpret_cast<void**>(&g_uploadTextureOriginal));
@@ -9462,6 +9623,9 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle aHandle,
         {
             const uint32_t cap = ReadLiveAdCap();
             Log(Fmt("Ad System Overhaul %s, settings: ", kModVersion) + SettingsText());
+            Log(menu::g_installed ? "settings page: in Mod Settings, whose values replace the ini's"
+                : menu::g_tooOld  ? "settings page: none, this Mod Settings is too old for it (0.2.31 or newer is needed); the ini is used"
+                                  : "settings page: none, Mod Settings is not installed; the ini is used");
             g_instanceCapPatch.replacement[2] = static_cast<uint8_t>((std::min)(cap, 255u));
             std::memcpy(&g_capCheckPatch.replacement[1], &cap, 4);
             g_capCheckPatched = ApplyPatch(g_capCheckPatch);

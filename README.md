@@ -8,7 +8,8 @@ Part of the Ultra+ mod family. Works with or without Ultra+.
 
 - Cyberpunk 2077 2.5 or 2.51
 - [RED4ext](https://www.nexusmods.com/cyberpunk2077/mods/2380)
-- [ArchiveXL](https://www.nexusmods.com/cyberpunk2077/mods/4198), for `AdSystemOverhaul_DuplicateBoards.xl`
+- [ArchiveXL](https://www.nexusmods.com/cyberpunk2077/mods/4198), for `AdSystemOverhaul_DuplicateBoards.xl` and the settings menu's text
+- Optional: [Mod Settings](https://www.nexusmods.com/cyberpunk2077/mods/4885) 0.2.31 or newer, for a settings menu in the game
 
 Game 2.31 has its own complete file, `AdSystemOverhaul_Game_2.31`, installed instead of the main one. It needs RED4ext 1.30.0 and ArchiveXL 1.27.5. Its source is in `compat/2.31/`.
 

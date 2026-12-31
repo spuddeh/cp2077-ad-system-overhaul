@@ -32,6 +32,7 @@
 - 33 extra copies of ad boards placed more than once in the same spot are removed (`AdSystemOverhaul_DuplicateBoards.xl`, needs ArchiveXL).
 - Boards set to a Kiroshi or All Foods ad id the game lacks show that brand's real ad (`RecoverStuckAds`).
 - `TestPattern`: a test pattern in place of live ads, district pictures, stand-ins and printed ads.
+- Optional settings menu through Mod Settings: 14 settings, the rest stay in the ini.
 - One DLL for game 2.5 and 2.51.
 - Optional file, "Typo" Fix: fixes a typo in some ads.
 - Two finished ads the game never shows, Football and Skull, join the ad lists (`UnusedAds`).

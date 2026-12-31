@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.2.0] - 2026-12-31
+
+### Added
+- Settings page in Mod Settings (`Menu.hpp`), when Mod Settings 0.2.31 or newer is installed: 14 settings, whose saved values replace the ini's. Without it the ini is used.
+
+### Changed
+- `GroupAds` reads an ad list again when it is a second old, so a list another mod changes while playing (Advert Controller) applies to the next picks. `SameAdOnReturn` drops an ad its board's list no longer has.
+- Still and animated versions of ads other mods add are paired by name (`_Animated` or `_animated` on the still ad's id), so they count as one ad and `AnimatedAds` swaps them.
+- `UnusedAds`: Football and Skull join five district lists each and the city-wide list, not every list (`kUnusedAds`), so they come up about as often as other ads.
+
+### Fixed
+- Broseph 21x9 v2 and 3.3x1 v2 use the game's own logo picture (`broseph_logo_fix.py`); the archive no longer adds one.
+
 ## [1.1.0] - 2026-12-22
 
 ### Added

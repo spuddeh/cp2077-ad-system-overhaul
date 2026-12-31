@@ -1,18 +1,20 @@
-Ad System Overhaul 1.1.0
+Ad System Overhaul 1.2.0
 
 Keeps world ads showing the live ad instead of the blurry district fallback image, and draws ads and street signs at a resolution matched to your screen.
 
 Requires
 - Cyberpunk 2077 2.5 or 2.51
 - RED4ext
-- ArchiveXL, for AdSystemOverhaul_DuplicateBoards.xl
+- ArchiveXL, for AdSystemOverhaul_DuplicateBoards.xl and the settings menu's text
+Optional
+- Mod Settings 0.2.31 or newer, for a settings menu in the game
 
 Install
 Extract into the game folder, or install the zip with a mod manager. The plugin goes to red4ext/plugins/AdSystemOverhaul, and these files go to archive/pc/mod:
 - AdSystemOverhaul_AdFixes.archive: fixes mistakes in the game's own ads. The Burrito XXL end card no longer runs off tall screens.
+- AdSystemOverhaul_AdFixes.archive.xl: the settings menu's text.
 - AdSystemOverhaul_DuplicateBoards.xl: removes 33 extra copies of ad boards the game places more than once in the same spot.
 The optional "Typo" Fix download adds AdSystemOverhaul_TypoFix.archive: it fixes a typo I found in some ads while working on this.
-Each file works without the others.
 Upgrading from an Advert Resolution test build: delete the red4ext/plugins/AdvertResolution folder and the three AdvertResolution_ files in archive/pc/mod. While that folder is there, this mod hooks nothing and says so in its log.
 
 Other ad mods
@@ -23,6 +25,7 @@ Below 1440p
 At a window height under 1440, the game uses half-size ad images. Always Best Quality makes it use the full-size ones. At 1440p and above the game already uses the full-size images.
 
 Settings (AdSystemOverhaul.ini, beside the DLL)
+With Mod Settings installed, change AnimatedAds, AdVariety, UnusedAds, SameAdOnReturn, DistrictGroups, OwnAdPerBoard, OverrideSetAds, TestPattern, LiveAdCap, PoolSize, AnimateAbove, LiveSignCap, SignMinSize and Diagnostics in its menu. Their lines in the ini are ignored. The other settings are always read from the ini.
 Saved changes apply while the game runs, except Diagnostics, PoolSize, TileBudget, UpdateBudget and the EffectTextures settings, which are read when the game starts. After changing TestPattern, load a save or restart. The ad textures are sized for the resolution set when the game starts: restart after changing resolution.
 - Diagnostics: 1 writes a summary to the log every 20 seconds, for bug reports. Costs a little performance. 0 logs only start-up and errors.
 - LiveAdCap: the most ads drawn live at once, up to 1024. The game's own limit is 50.
@@ -52,7 +55,7 @@ Saved changes apply while the game runs, except Diagnostics, PoolSize, TileBudge
 - SignMinSize: the smallest texture a street sign uses, in pixels. 256 by default, so signs should stay readable when you drive past. 0 uses the size the game picks.
 
 Reporting
-Set Diagnostics=1, play until it happens, then send the newest adsystemoverhaul log from red4ext/logs in the game folder. With MO2 it is in the overwrite folder.
+Turn on the detailed log: with Mod Settings, "Detailed log" under Bug reports on the Ad System Overhaul page. Without it, Diagnostics=1 in the ini. Restart the game, play until it happens, then send the newest adsystemoverhaul log from red4ext/logs in the game folder. With MO2 it is in the overwrite folder.
 If an ad still looks blurry or flickers, say where it was and include a screenshot.
 Expected on game 2.5: ArchiveXL before 1.29 writes a few [error] lines naming AdSystemOverhaul_DuplicateBoards.xl to its log. The file covers 2.5 and 2.51, and the entries for the other version are skipped.
 If a board still flickers between two different ads, send its location (the teleport line from the CET console or World Builder) and a short video.
