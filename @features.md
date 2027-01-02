@@ -2,19 +2,20 @@
 
 ## Implemented
 - Ads no longer get stuck on the blurry district image after loading, fast travel or a teleport.
-- Up to 1024 ads drawn live at once (the game draws 50).
+- No limit on how many ads are live at once (the game allows 50).
 - Each ad is drawn at a size that matches how big it is on your screen.
-- More ad textures: a 64, 128 or 256 MB page, 128 MB by default.
+- More ad textures: a 64, 128, 256 or 512 MB page, picked from the screen's resolution by default.
 - Ads keep their texture when you look away, and give it up only after about 2 seconds out of view, when another ad needs it.
-- When the live ad limit is full, ads out of view longest give up their slots first, so a quick glance away costs nothing.
+- An ad goes away when its board unloads. The game often leaves it live.
 - An ad that comes back into view keeps its picture until it is redrawn, instead of flashing the district image.
-- An ad that gave its texture or its slot up comes back at the size it had, not at the size of the sliver of screen it first covers.
+- An ad that gave its texture up comes back at the size it had, not at the size of the sliver of screen it first covers.
 - The same ad comes back when you look at a spot again.
 - A new ad shows only once it has been drawn, so a board never shows another ad's picture.
 - Ads that come into view are drawn first.
 - More ads redrawn each frame when many are waiting.
 - Animated ads keep playing at any size on screen (adjustable).
-- Up to 120 street signs drawn live at once (the game draws 40), each at least 256 px so the text stays readable.
+- No limit on how many road name and highway signs are live at once (the game allows 40). Each is at least 256 px so the text stays readable.
+- No limit on how many message screens are live at once (the game allows 20), such as the LED panels on road barriers.
 - A vehicle's own displays use at most a 1024 px texture.
 - A 20 second summary in the log for bug reports (Diagnostics).
 - The game's texture tick no longer asks for a new texture every frame for ads and signs that cannot get one.
@@ -32,7 +33,7 @@
 - 33 extra copies of ad boards placed more than once in the same spot are removed (`AdSystemOverhaul_DuplicateBoards.xl`, needs ArchiveXL).
 - Boards set to a Kiroshi or All Foods ad id the game lacks show that brand's real ad (`RecoverStuckAds`).
 - `TestPattern`: a test pattern in place of live ads, district pictures, stand-ins and printed ads.
-- Optional settings menu through Mod Settings: 14 settings, the rest stay in the ini.
+- Optional settings menu through Mod Settings: 12 settings, the rest stay in the ini.
 - One DLL for game 2.5 and 2.51.
 - Optional file, "Typo" Fix: fixes a typo in some ads.
 - Two finished ads the game never shows, Football and Skull, join the ad lists (`UnusedAds`).

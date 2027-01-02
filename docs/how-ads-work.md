@@ -74,17 +74,16 @@ rest. A refused ad's box stays at the world origin, so it never counts as "visib
 reloads. *Fixed: `RetryRefusedBoxes`.*
 
 **2. Ads take longer to load the longer you play; dense areas stay on the fallback.**
-The game holds 50 live ads and in 2.5 never releases one that is out of view, so the slots fill and stay
-full. *Eased: `LiveAdCap` 512 (up to 1024). When the cap is full and an ad you are looking at is waiting, the
-farthest ad out of view gives up its slot. Above `LiveAdTarget` (300), ads out of view for a few seconds are let go
-too, longest gone first, until 20 under it.*
+The game holds 50 live ads. When a board unloads, it looks up a live ad by file and layout and can find another board's,
+so the right one stays live with no board and the slots fill up. *Fixed: there is no limit on live ads, and an ad goes away
+with its board.*
 
 **3. Big ads soft at 1440p and 4K.**
 The size thresholds are set for 1920x1080 and never updated for the real screen, so ads ask for textures
 that are too small. *Fixed: sized from the real screen.*
 
 **4. Ads soft in busy spots.**
-The few big textures are taken, so ads get smaller ones. *Eased: `PoolSize` (a 64, 128 or 256 MB page), `TileBudget`
+The few big textures are taken, so ads get smaller ones. *Eased: `PoolSize` (a 64, 128, 256 or 512 MB page), `TileBudget`
 (one page shared by every size), and out-of-view ads give a texture back after about 2 s out of view when an ad in view needs one.*
 
 **5. Ad sharpens in visible steps as you approach.**
@@ -106,13 +105,13 @@ Already tried: a node ad goes live only after one frame on screen, since the ren
 last frame. Spawning from the game's predicted turning view made no visible difference and tripled live
 ads, so the plugin does not do it.
 
-## What happens in a busy street
+## What happens in a busy street in the unmodded game
 
 ```text
-  +------------------ 512 live slots: FULL ------------------+
+  +------------------- 50 live slots: FULL ------------------+
   |  ads that asked first, some of them far away             |
   +----------------------------------------------------------+
-            |  released when out of view: at the cap, or above LiveAdTarget
+            |  an ad is released when its board unloads, if the game finds the right one
             v
        a slot frees  ------>  the near ad you are looking at goes live
 

@@ -3,7 +3,7 @@
 // Author: Spuddeh
 // Description: Draws world ads into larger render textures, and logs how the textures are
 //              handed out.
-// Mod Version: 1.2.0
+// Mod Version: 1.3.0
 // Credits: RED4ext by WopsS.
 // ======================================================================================
 //
@@ -31,8 +31,8 @@
 //   out-of-view ad gives up its slot.
 // - **IgnoreOcclusion (off by default)** skips the renderer's answer and tests the ad's world box
 //   against the frustum instead.
-// - **The ad layer holds LiveAdCap live ads (default 512, up to 1024) instead of 50.** Past its cap it
-//   spawns nothing, and every further ad keeps its district's fallback image until a slot frees.
+// - **No live cap on ads, street signs or message screens (the game's are 50, 40 and 20).** Each stays live until its sector unloads. When the
+//   shared page or its records run low, the farthest out of view give their textures back.
 // - **The pool's texture counts are planned per size** from the resolution setting (PlanPool), and the
 //   shared page that holds every texture below 2048 is 4096 square or larger instead of 2048.
 //
@@ -71,7 +71,7 @@
 namespace
 {
 // Written to the log's first line, so a tester's log names its build.
-constexpr const char* kModVersion = "1.2.0";
+constexpr const char* kModVersion = "1.3.0";
 
 // ink::WorldDynamicTextureManager
 constexpr size_t kMgrTiers = 0x00;       // tier entries, 0x18 bytes each
@@ -154,10 +154,15 @@ constexpr Target kEffectAcquire{"EffectRenderTextures acquire", 0x28c364,
 constexpr Target kEffectAvailable{"EffectRenderTextures available", 0x28d994,
                                   {0x40, 0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0xd9, 0x48, 0x8d, 0x51, 0x48, 0x48,
                                    0x8d, 0x4c}};
+// The pass that draws a widget through its effect. The pool's other caller only asks whether three textures fit, gives them
+// back, and on a no draws what is waiting first: a refusal there loses nothing.
+const build::Address kEffectDrawRva{0x28bad4, 0xaf81a0};
+const build::Address kEffectDrawEndRva{0x28bce1, 0xaf846c};
 constexpr size_t kEffectTextureCount = 0x0C; // uint32, textures in the pool
 constexpr size_t kEffectFreeCount = 0x1C;    // uint32, free ones
 std::atomic<uint32_t> g_effectAsked{0}, g_effectNoneFree{0}, g_effectTaken{0}, g_effectRefused{0};
 std::atomic<uint32_t> g_effectRefusalsSeen{0}, g_effectLeastFree{UINT32_MAX}, g_effectPoolSize{0};
+std::atomic<uint32_t> g_effectRoomRefused{0}; // refusals of the room check, not of a draw
 std::atomic<uint32_t> g_effectRefusedHalf{0}; // refused ones that a half-size texture (2048x1024) would hold
 std::atomic<uint32_t> g_effectSizes[4]{}; // longest side asked for: to 512, 1024, 2048, more
 
@@ -198,15 +203,13 @@ constexpr uint32_t kEffectQuarter = 16; // of the quarter size, at most
 
 // AdvertisementsLayer constructor: mov r9b, 50, the most live ad instances the layer holds
 // (WorldFluffLayer +0x1B4, read by ProcessPendingComponents).
-// The replacement byte comes from LiveAdCap in AdSystemOverhaul.ini (default 512; the byte holds up to 255, and the
-// cap check's immediate carries the full value).
-Patch g_instanceCapPatch{"live ad cap", 0xf61635, {0x41, 0xb1, 0x32}, {0x41, 0xb1, 0xc8}, 3, 0xd1cf99};
-constexpr uint32_t kDefaultLiveAdCap = 512;
-constexpr uint32_t kMaxLiveAdCap = 1024;
+// The byte holds up to 255: the limit left if the cap check below cannot be patched.
+Patch g_instanceCapPatch{"live ad cap", 0xf61635, {0x41, 0xb1, 0x32}, {0x41, 0xb1, 0xff}, 3, 0xd1cf99};
+constexpr uint32_t kNoLiveAdLimit = 0x7FFFFFFF; // what the cap check compares against once patched
 // ProcessPendingComponents reads the cap as a byte (movzx eax, byte ptr [rdi+0x1B4]); its only reader. Replaced with
-// mov eax, imm32 so the cap can pass 255; the immediate is rewritten when the ini changes.
+// mov eax, kNoLiveAdLimit: live ads and street signs are bounded by world streaming and the texture pool, not by a count.
 Patch g_capCheckPatch{"live ad cap check", 0x605d1e, {0x0f, 0xb6, 0x87, 0xb4, 0x01, 0x00, 0x00},
-                      {0xb8, 0xff, 0x00, 0x00, 0x00, 0x90, 0x90}, 7, 0xac190b, {0x0f, 0xb6, 0x83, 0xb4, 0x01, 0x00, 0x00}};
+                      {0xb8, 0xff, 0xff, 0xff, 0x7f, 0x90, 0x90}, 7, 0xac190b, {0x0f, 0xb6, 0x83, 0xb4, 0x01, 0x00, 0x00}};
 bool g_capCheckPatched = false;
 // Every re-pick the growth check asks for has the held tier equal to the wanted one, which PickDetour refuses: the call
 // is replaced with xor al, al so the tick skips the requester.
@@ -394,12 +397,11 @@ constexpr Target kReleaseOutOfView{"WorldFluffLayer::ReleaseOutOfFrustumInstance
                                     0x24, 0x20, 0x57}};
 // The game never runs this release (its flag is 0). The plugin turns it on for the ad layer every frame and decides
 // what it releases: live slots for in-view ads waiting at the cap, and textures for in-view ads refused one. Street
-// signs are released only within kNearCap of their cap.
-constexpr uint32_t kNearCap = 8;
+// signs are never released by it: they leave when their sector unloads.
 
-// StreetSignsLayer constructor: mov r9b, 40, the most live street sign instances.
-Patch g_signCapPatch{"live sign cap", 0xf615a5, {0x41, 0xb1, 0x28}, {0x41, 0xb1, 0x78}, 3, 0xbea817};
-constexpr uint32_t kDefaultLiveSignCap = 120;
+// StreetSignsLayer constructor: mov r9b, 40, the most live street sign instances. g_capCheckPatch is in code both layers
+// share, so it lifts this cap too; 255 is the limit left if that check cannot be patched.
+Patch g_signCapPatch{"live sign cap", 0xf615a5, {0x41, 0xb1, 0x28}, {0x41, 0xb1, 0xff}, 3, 0xbea817};
 const build::Address kSignLayerVtableRva{0x314a548, 0x451d940};
 constexpr Target kSignFallback{"StreetSignsLayer::SetFallbackTextureForComponent", 0x30ffc4,
                                {0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xec,
@@ -408,7 +410,6 @@ float g_watch[3] = {0, 0, 0};
 float g_watchRadius = 0;                   // 0 = no watch
 constexpr size_t kLayerInstanceCount = 0x15C; // WorldFluffLayer: live instances
 constexpr size_t kLayerInstancesEarly = 0x150; // WorldFluffLayer: live instance handles, 16 bytes each
-constexpr size_t kLayerInstanceCap = 0x1B4;   // WorldFluffLayer: uint8 cap
 // WorldFluffLayer::PredictFutureFrustum writes the view the camera is turning toward here each tick:
 // the last rotation change times 8, clamped to 100 degrees.
 
@@ -711,31 +712,30 @@ std::atomic<uint32_t> g_liveDistance[kDistanceBuckets] = {};
 std::wstring g_iniPath;
 FILETIME g_iniWritten{};
 ULONGLONG g_nextIniCheck = 0;
-uint32_t g_liveAdCapSetting = 255;
-// LiveAdTarget: above this many live ads, out-of-view ads past kOutOfViewTicks are released, longest out and farthest
-// first, down to kLiveAdTargetBand below it. Ads in view or under the delay are never released for it. 0 turns it off.
-uint32_t g_liveAdTarget = 300;
-constexpr uint32_t kLiveAdTargetBand = 20;
-// The ad layer's live cap as ProcessPendingComponents applies it: the patched immediate, else the layer's byte.
+// The ad layer's live cap as ProcessPendingComponents applies it: none once patched, else the layer's byte.
 uint32_t AdCap(const void* aLayer)
 {
-    return g_capCheckPatched ? g_liveAdCapSetting : *(static_cast<const uint8_t*>(aLayer) + 0x1B4);
+    return g_capCheckPatched ? kNoLiveAdLimit : *(static_cast<const uint8_t*>(aLayer) + 0x1B4);
 }
 // Pool shape. Textures per size an ad wanted when last in view at a 2560x1440 screen at the densest spot in the city
 // (the world index audit's densest road node, Japantown), with room for street signs; index 1 is 1024 px, 6 is 32 px.
 // The 2048 px size is kTopCount textures of their own; every smaller size is a rectangle in the shared page.
 constexpr uint32_t kTopCount = 3;
 // Textures per size (1024 to 32 px) for each page at 2560x1440, from the counts in use at the busiest places seen:
-// Small 64 MB, Medium 128 MB, Large 256 MB. Other screens shift every size up or down.
-constexpr double kPlan1440[3][kLowestTier + 1] = {{0, 4, 12, 96, 128, 128, 128},
+// Low 64 MB, Medium 128 MB, High 256 MB, Ultra 512 MB. Other screens shift every size up or down.
+constexpr double kPlan1440[4][kLowestTier + 1] = {{0, 4, 12, 96, 128, 128, 128},
                                                    {0, 8, 40, 176, 128, 64, 64},
-                                                   {0, 24, 72, 280, 160, 96, 96}};
+                                                   {0, 24, 72, 280, 160, 96, 96},
+                                                   {0, 56, 144, 400, 192, 96, 96}};
+// Auto: page pixels in use at the busiest moment seen at 2560x1440 (Japantown, ad distance turned up, 2027-01-01). Use is
+// taken to follow the screen's pixel count; only 2560x1440 is measured.
+constexpr double kBusiestUse1440 = 40.0e6;
 constexpr double kPageFill = 0.98; // share of the page the plan may use
 uint32_t g_poolCounts[kLowestTier + 1] = {};
 uint32_t g_pageW = 4096, g_pageH = 4096;
 uint32_t g_poolScreenW = 0, g_poolScreenH = 0;
 std::string g_poolPlanText;
-uint32_t g_poolSizeSetting = 0; // ini PoolSize: 0 Auto, 1 Small (4096 page), 2 Medium (8192x4096), 3 Large (8192)
+uint32_t g_poolSizeSetting = 0; // ini PoolSize: 0 Auto, 1 Low (4096 page), 2 Medium (8192x4096), 3 High (8192), 4 Ultra (16384x8192)
 // Ad picks per slot: the ad each node wrapper last showed, and whether it went back to the fallback since.
 struct SlotAd
 {
@@ -1003,6 +1003,7 @@ struct TextureDemand
     uint32_t wanted;      // the tier the in-view ad wants
     uint32_t largestTier; // the smallest texture it accepts: the held tier minus one for an upgrade, else the lowest
     uint8_t kind;         // 0 first pick, 1 upgrade, 2 spawn blocked by an empty pool
+    bool sign;            // a street sign, not an ad
 };
 std::mutex g_demandMutex;
 std::unordered_map<const void*, TextureDemand> g_demand; // in-view instance or pending wrapper -> what it needs
@@ -1090,6 +1091,7 @@ struct TickProbe
 TickProbe g_tickProbe{nullptr, 0, 0};
 std::atomic<float> g_msPerTick{0.0f};
 constexpr uint32_t kTickProbeSpan = 60;
+std::atomic<uint32_t> g_demandSigns{0}; // in-view street signs refused a texture; g_demandKind counts the ads
 std::atomic<uint32_t> g_demandKind[3]{}, g_demandFree{0}, g_givenSameSize{0}, g_givenOtherSize{0}, g_demandUnmet{0};
 std::atomic<uint32_t> g_spawnPoolEmpty{0};
 std::atomic<uint32_t> g_refusedShrink{0}, g_refusedNotAd{0}, g_refusedOutOfView{0};
@@ -1464,7 +1466,6 @@ std::atomic<uint32_t> g_shrinkTries{0}, g_shrunk{0};
 std::mutex g_wantMutex;
 std::unordered_set<const void*> g_wantSlot;
 std::atomic<uint32_t> g_releasedOnDemand{0}, g_releaseHeld{0}, g_inViewAtCap{0}, g_inViewCalls{0};
-std::atomic<uint32_t> g_releasedForTarget{0}; // this window: out-of-view ads released to keep live ads near LiveAdTarget
 std::atomic<uint32_t> g_releasedUnderDelay{0}; // live slots taken from ads out of view for less than kOutOfViewTicks
 // Diagnostics: the game function that called SetFallbackTextureForComponent, by rva, since the last summary.
 struct FallbackCaller
@@ -1479,10 +1480,9 @@ std::atomic<uint32_t> g_adKept{0};
 std::atomic<uint32_t> g_componentPicks{0}, g_componentLocalOnly{0};
 std::atomic<uint32_t> g_adPickLines{0};
 
-uint32_t g_liveSignCapSetting = 120;
 std::atomic<void*> g_signLayer{nullptr};
 std::atomic<uint32_t> g_signFallbacks{0};
-std::atomic<uint32_t> g_signSpawnAsks{0}, g_signSpawnRefused{0}; // StreetSignsLayer::CanSpawnComponent asks, refusals
+std::atomic<uint32_t> g_signSpawnAsks{0}; // StreetSignsLayer::CanSpawnComponent asks
 // Street sign frustum tests since the last summary: passed, failed with the component's +0x88 bit 2 clear, failed the
 // frustum test with it set, failed with no component.
 std::atomic<uint32_t> g_signFrustumPass{0}, g_signFrustumNoBit{0}, g_signFrustumOutside{0}, g_signFrustumNoComponent{0};
@@ -2269,6 +2269,9 @@ void UpdateHolderText(void* aManager)
 uint32_t TexTier(const uint8_t* aTextures, uint32_t aIndex);
 bool InstancePosition(const uint8_t* aInstance, float* aOut);
 
+void PublishLiveStats(void* aManager, void* aLayer);
+std::string LowestSpace();
+
 // Every kQualityEvery ad-layer frames: each in-view ad's held size against its wanted size, as ad-seconds.
 ULONGLONG g_lastQualitySample = 0;
 void SampleQuality(void* aManager, void* aLayer)
@@ -2608,6 +2611,8 @@ void SampleQuality(void* aManager, void* aLayer)
     }
 }
 
+extern std::atomic<uint64_t> g_totalToFallback, g_totalGoneWithPicture;
+extern uint32_t g_goneWithPicture, g_fallbackLines;
 std::string SeenSummary()
 {
     std::lock_guard<std::mutex> lock(g_seenMutex);
@@ -2696,6 +2701,11 @@ std::string SeenSummary()
     g_qualitySamples = 0;
     g_worstNow.clear();
     g_pictures.clear();
+    text += Fmt("\n  seen, in-view ads whose boards had unloaded when their picture was cleared (no board left to show a fallback): "
+                "%u (session %llu); went to the fallback with a board still there: session %llu",
+                g_goneWithPicture, static_cast<unsigned long long>(g_totalGoneWithPicture.load()),
+                static_cast<unsigned long long>(g_totalToFallback.load()));
+    g_goneWithPicture = g_fallbackLines = 0;
     g_pictureChanges = g_flickerAds = g_toFallbackInView = 0;
     return text;
 }
@@ -2773,6 +2783,9 @@ std::string ScarceSummary()
     return text;
 }
 
+bool BoardsGone(const uint8_t* aInstance);
+extern std::atomic<uint32_t> g_removalAsked, g_removalFound, g_removalGameWrong;
+extern std::atomic<uint64_t> g_totalRemovalGameWrong;
 void LogSummary(const void* aManager)
 {
     Cost cost(kCostSummary);
@@ -2838,8 +2851,9 @@ void LogSummary(const void* aManager)
         const std::string what = build::Is251() ? Fmt("%u textures asked for, %u REFUSED", asked, none + refused)
                                                 : Fmt("%u widgets drawn with effects, %u WITHOUT them", asked, none + refused);
         text += Fmt("\n  effects: %s (%u no texture free, %u none big enough, of those %u would fit a half-size one); "
-                    "pool %u textures, least free %u; taken %u, longest side to 512/1024/2048/more: %u/%u/%u/%u",
-                    what.c_str(), none, refused, g_effectRefusedHalf.exchange(0), g_effectPoolSize.load(), g_effectLeastFree.exchange(UINT32_MAX),
+                    "room checks answered no %u (nothing lost); pool %u textures, least free %u; taken %u, longest side to 512/1024/2048/more: %u/%u/%u/%u",
+                    what.c_str(), none, refused, g_effectRefusedHalf.exchange(0), g_effectRoomRefused.exchange(0), g_effectPoolSize.load(),
+                    g_effectLeastFree.exchange(UINT32_MAX),
                     g_effectTaken.exchange(0), g_effectSizes[0].exchange(0), g_effectSizes[1].exchange(0),
                     g_effectSizes[2].exchange(0), g_effectSizes[3].exchange(0));
     }
@@ -2862,10 +2876,22 @@ void LogSummary(const void* aManager)
     }
     if (void* layer = g_adLayer.load())
     {
-        text += Fmt("\n  live ads now %u, most in this window %u, cap %u; fallbacks shown at the cap %u; target %u, "
-                    "released for it %u",
+        text += Fmt("\n  live ads now %u, most in this window %u, cap %u; fallbacks shown at the cap %u",
                     Read<uint32_t>(layer, kLayerInstanceCount), g_maxInstances.exchange(0),
-                    AdCap(layer), g_fallbacksAtCap.exchange(0), g_liveAdTarget, g_releasedForTarget.exchange(0));
+                    AdCap(layer) == kNoLiveAdLimit ? 0u : AdCap(layer), // 0: none
+                    g_fallbacksAtCap.exchange(0));
+        const auto* entries = Read<const uint8_t*>(layer, kLayerInstancesEarly);
+        const uint32_t live = Read<uint32_t>(layer, kLayerInstanceCount);
+        uint32_t gone = 0;
+        for (uint32_t i = 0; entries && i < live; ++i)
+        {
+            const auto* instance = Read<const uint8_t*>(entries, i * 16);
+            gone += instance && BoardsGone(instance) ? 1 : 0;
+        }
+        text += Fmt("\n  unloaded boards: %u taken off their live ad of %u that left the layer; the game would have looked at another "
+                    "board's ad for %u (session %llu); live ads whose boards have all unloaded now %u",
+                    g_removalFound.exchange(0), g_removalAsked.exchange(0), g_removalGameWrong.exchange(0),
+                    static_cast<unsigned long long>(g_totalRemovalGameWrong.load()), gone);
     }
     text += Fmt("\n  occlusion answers: hidden %u, visible or none %u", g_hiddenAnswers.exchange(0),
                 g_visibleAnswers.exchange(0));
@@ -3000,6 +3026,10 @@ void LogSummary(const void* aManager)
                     g_refusedRepickBy[0][2].exchange(0), g_refusedRepickBy[1][0].exchange(0),
                     g_refusedRepickBy[1][1].exchange(0), g_refusedRepickBy[1][2].exchange(0), repickers);
         text += TileSummary(aManager);
+        if (const std::string lowest = LowestSpace(); !lowest.empty())
+        {
+            text += "\n  lowest texture space this session: " + lowest;
+        }
         text += Fmt("\n  re-picks the tick no longer asks for: out of view %u, in view %u; growth check %s",
                     g_repicksSkipped[0].exchange(0), g_repicksSkipped[1].exchange(0),
                     g_growthCheckPatched ? "off" : "on (not patched)");
@@ -3080,11 +3110,11 @@ void LogSummary(const void* aManager)
                     g_lowWaterTarget.load(), g_lowWaterPasses.exchange(0), g_lowWaterReleased.exchange(0),
                     g_lowWaterShort.exchange(0), kLowWaterBackoffMs, g_lowWaterFreeMin.exchange(UINT32_MAX));
         text += Fmt("\n  texture priority: in-view ads refused a texture %u (first pick %u, upgrade %u, spawn blocked by an "
-                    "empty pool %u); one was free by the release pass %u; given up by out-of-view ads %u (the size wanted "
+                    "empty pool %u), street signs in view refused one %u; of both, one was free by the release pass %u; given up by out-of-view ads %u (the size wanted "
                     "%u), their distance median %.0f m; none to give %u; refused picks that are no need: a smaller size "
                     "%u, not an ad instance %u, out of view %u; fallback bound on the ad that gave one up %u, not bound %u; "
                     "upgrades left waiting for their own size %u",
-                    first + upgrade + spawn, first, upgrade, spawn, g_demandFree.exchange(0),
+                    first + upgrade + spawn, first, upgrade, spawn, g_demandSigns.exchange(0), g_demandFree.exchange(0),
                     sameSize + otherSize, sameSize, median, g_demandUnmet.exchange(0), g_refusedShrink.exchange(0),
                     g_refusedNotAd.exchange(0), g_refusedOutOfView.exchange(0), g_fallbackBound.exchange(0),
                     g_fallbackNotBound.exchange(0), g_givenSkippedSize.exchange(0));
@@ -3126,13 +3156,13 @@ void LogSummary(const void* aManager)
                 g_releaseHeld.exchange(0), g_inViewCalls.exchange(0), g_inViewAtCap.exchange(0));
     if (void* signs = g_signLayer.load())
     {
-        text += Fmt("\n  street signs: live now %u, most %u, cap %u; fallbacks shown %u; spawn asks (pending, passed the "
-                    "visibility test) %u, refused by the LCD rule %u, LCD count %u; frustum tests passed %u, failed with the "
+        text += Fmt("\n  street signs: live now %u, most %u; fallbacks shown %u; spawn asks (pending, passed the "
+                    "visibility test) %u, message screens live %u; frustum tests passed %u, failed with the "
                     "component's +0x88 bit 2 clear %u, failed outside the frustum %u, no component %u; frustum updates from the pending loop in %u / out %u, "
                     "from elsewhere in %u / out %u (last caller +0x%llx)",
                     Read<uint32_t>(signs, kLayerInstanceCount), g_signMax.exchange(0),
-                    Read<uint8_t>(signs, kLayerInstanceCap), g_signFallbacks.exchange(0), g_signSpawnAsks.exchange(0),
-                    g_signSpawnRefused.exchange(0), Read<uint32_t>(signs, 0x304), g_signFrustumPass.exchange(0),
+                    g_signFallbacks.exchange(0), g_signSpawnAsks.exchange(0),
+                    Read<uint32_t>(signs, 0x304), g_signFrustumPass.exchange(0),
                     g_signFrustumNoBit.exchange(0), g_signFrustumOutside.exchange(0), g_signFrustumNoComponent.exchange(0),
                     g_signPendingIn.exchange(0), g_signPendingOut.exchange(0), g_signOtherIn.exchange(0),
                     g_signOtherOut.exchange(0), static_cast<unsigned long long>(g_signOtherCaller.load()));
@@ -3431,6 +3461,9 @@ bool TileHasSize(const void* aManager, uint32_t aTier)
 
 // Share of the page kept free under the tile budget: below it, out-of-view ads give their squares back.
 constexpr uint32_t kTileFreePercent = 10;
+// Page records kept free under the tile budget. Every ad, sign and screen texture takes one of kTileRecords, and with none
+// free the game starts no new ad: below this, out-of-view ads give theirs back, as they do for the page's space.
+constexpr uint32_t kRecordReserve = 64;
 std::atomic<uint32_t> g_tileLowReleased{0}, g_tileBlockReleased{0}, g_tileBlockCleared{0}, g_tileBlockNone{0};
 
 uint64_t TileFreePixels()
@@ -3835,6 +3868,8 @@ EffectAvailableFn g_effectAvailableOriginal = nullptr;
 
 int32_t EffectAcquireDetour(void* aPool, const float* aSize, bool aFlag)
 {
+    const uintptr_t caller = reinterpret_cast<uintptr_t>(_ReturnAddress()) - reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    const bool draws = caller >= kEffectDrawRva && caller < kEffectDrawEndRva;
     const float side = (std::max)(aSize[0], aSize[1]);
     ++g_effectSizes[side <= 512 ? 0 : side <= 1024 ? 1 : side <= 2048 ? 2 : 3];
     bool noneFree = false;
@@ -3850,6 +3885,11 @@ int32_t EffectAcquireDetour(void* aPool, const float* aSize, bool aFlag)
         }
     }
     const int32_t index = g_effectAcquireOriginal(aPool, aSize, aFlag);
+    if (index < 0 && !draws)
+    {
+        ++g_effectRoomRefused;
+        return index;
+    }
     ++(index >= 0 ? g_effectTaken : noneFree ? g_effectNoneFree : g_effectRefused);
     g_effectRefusedHalf += index < 0 && aSize[0] <= 2048 && aSize[1] <= 1024 ? 1 : 0;
     if (index < 0)
@@ -4178,13 +4218,14 @@ void MaybeSummary()
     }
 }
 
-// An in-view ad refused a texture, kept for the next release pass; the latest request per key wins.
-void NoteDemand(const void* aKey, uint32_t aWanted, uint32_t aLargestTier, uint8_t aKind)
+std::atomic<uint64_t> g_totalRefusedInView{0}, g_totalSignsRefusedInView{0}; // this session: ads, street signs
+// An in-view ad or sign refused a texture, kept for the next release pass; the latest request per key wins.
+void NoteDemand(const void* aKey, uint32_t aWanted, uint32_t aLargestTier, uint8_t aKind, bool aSign)
 {
     std::lock_guard<std::mutex> lock(g_demandMutex);
     if (g_demand.size() < 4096)
     {
-        g_demand[aKey] = TextureDemand{aWanted, aLargestTier, aKind};
+        g_demand[aKey] = TextureDemand{aWanted, aLargestTier, aKind, aSign};
     }
 }
 
@@ -4413,7 +4454,8 @@ int32_t PickDetour(void* aManager, void* aRequester, uint32_t aMaxTier)
             }
             else
             {
-                NoteDemand(requester, w, (std::min)(aMaxTier, kLowestTier), static_cast<uint8_t>(path));
+                NoteDemand(requester, w, (std::min)(aMaxTier, kLowestTier), static_cast<uint8_t>(path),
+                           IsSignInstance(requester));
                 ++g_pickDemand[pickClass];
             }
         }
@@ -4918,6 +4960,25 @@ float CameraDistance(const uint8_t* aNode)
 constexpr size_t kComponentLocalTransform = 0xC0;
 constexpr size_t kComponentWorldTransform = 0xE0;
 const build::Address kAdComponentVtableRvaEarly{0x304d270, 0x46d7598};
+// Whether every board of a live instance has unloaded: each wrapper's weak handle to its node or component is dead.
+bool BoardsGone(const uint8_t* aInstance)
+{
+    const auto* list = Read<const uint8_t*>(aInstance, kInstanceWrappersEarly);
+    const uint32_t count = list ? Read<uint32_t>(aInstance, kInstanceWrapperCountEarly) : 0;
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        const void* wrapper = Read<const void*>(list + i * 0x10, 0);
+        const auto* block = wrapper ? Read<const uint32_t*>(wrapper, kWrapperNodeRef) : nullptr;
+        if (block && *block != 0)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// An instance whose boards have all unloaded counts as the farthest, so it gives its texture up first.
+constexpr float kBoardsGoneDistance = 1e9f;
 float InstanceDistance(const uint8_t* aInstance)
 {
     if (g_cullScale.load() <= 0)
@@ -4984,6 +5045,7 @@ float InstanceDistance(const uint8_t* aInstance)
     if (best < 0)
     {
         ++g_distUnknown;
+        return BoardsGone(aInstance) ? kBoardsGoneDistance : -1.0f;
     }
     return best;
 }
@@ -5027,6 +5089,32 @@ bool InstancePosition(const uint8_t* aInstance, float* aOut)
 
 // A change of the picture bound to an instance's meshes. Counted for in-view instances only; three changes within 2 s
 // mark the ad as flickering for this summary.
+std::atomic<uint64_t> g_totalToFallback{0}, g_totalGoneWithPicture{0}; // this session
+uint32_t g_goneWithPicture = 0, g_fallbackLines = 0;                    // since the last summary, under g_seenMutex
+
+// The return addresses above a call, each as module+offset, to name what caused it.
+std::string CallerChain()
+{
+    void* frames[10] = {};
+    const USHORT n = RtlCaptureStackBackTrace(2, 10, frames, nullptr);
+    std::string out;
+    for (USHORT i = 0; i < n; ++i)
+    {
+        HMODULE module = nullptr;
+        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                static_cast<LPCWSTR>(frames[i]), &module))
+        {
+            continue;
+        }
+        const char* name = module == GetModuleHandleW(nullptr)                       ? "exe"
+                           : module == GetModuleHandleW(L"AdSystemOverhaul.dll") ? "aso"
+                                                                                     : "other";
+        out += Fmt("%s%s+0x%llx", out.empty() ? "" : " < ", name,
+                   static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(frames[i]) - reinterpret_cast<uintptr_t>(module)));
+    }
+    return out;
+}
+
 void NotePictureChange(const void* aInstance, uint64_t aBefore, uint64_t aAfter)
 {
     if (!g_diagnostics || aBefore == aAfter || Read<uint32_t>(aInstance, kInstanceInViewEarly) == 0)
@@ -5035,6 +5123,16 @@ void NotePictureChange(const void* aInstance, uint64_t aBefore, uint64_t aAfter)
     }
     const ULONGLONG now = GetTickCount64();
     std::lock_guard<std::mutex> lock(g_seenMutex);
+    if (aAfter == 0 && BoardsGone(static_cast<const uint8_t*>(aInstance)))
+    {
+        // Its boards have unloaded, so nothing is left to show the fallback. The game can build the next ad at this
+        // address: with the history kept, that ad read as this one coming back a moment later.
+        ++g_goneWithPicture;
+        ++g_totalGoneWithPicture;
+        g_pictures.erase(aInstance);
+        g_shownArea.erase(aInstance);
+        return;
+    }
     ++g_pictureChanges;
     float rect[4] = {Read<float>(aInstance, kRequesterRect), Read<float>(aInstance, kRequesterRect + 4),
                      Read<float>(aInstance, kRequesterRect + 8), Read<float>(aInstance, kRequesterRect + 12)};
@@ -5053,6 +5151,18 @@ void NotePictureChange(const void* aInstance, uint64_t aBefore, uint64_t aAfter)
     if (aBefore != 0 && aAfter == 0)
     {
         ++g_toFallbackInView;
+        ++g_totalToFallback;
+        if (++g_fallbackLines <= 20)
+        {
+            float at[3] = {};
+            const bool placed = InstancePosition(static_cast<const uint8_t*>(aInstance), at);
+            Log(Fmt("in-view ad went to the fallback: %p at %s, %u boards, coverage %.4f%%, %s texture held, ad file 0x%llx, by ",
+                    aInstance, placed ? Fmt("(%.1f, %.1f, %.1f)", at[0], at[1], at[2]).c_str() : "no readable position",
+                    Read<uint32_t>(aInstance, kInstanceWrapperCountEarly), Read<float>(aInstance, kReqCoverage),
+                    Read<const void*>(aInstance, kRequesterTexture) ? "a" : "no",
+                    static_cast<unsigned long long>(Read<uint64_t>(aInstance, 0x58))) +
+                CallerChain());
+        }
     }
     else if (aBefore == 0)
     {
@@ -5493,6 +5603,7 @@ void LayerDrawDetour(void* aLayer, const void* aContext, void* aBuilder)
         if (void* manager = g_manager.load(); g_diagnostics && manager && g_adLayerFrame.load() % kQualityEvery == 0)
         {
             SampleQuality(manager, aLayer);
+            PublishLiveStats(manager, aLayer);
         }
         g_costPasses += build::Is251() ? 1 : 0; // the cull pass has no function of its own there: one frame is one pass
         BindDrawnInstances(aLayer);
@@ -6174,6 +6285,8 @@ constexpr size_t kLayerInstances = 0x150;
 constexpr size_t kInstanceInView = 0x98;
 constexpr size_t kInstanceOutTicks = 0xA0;
 constexpr size_t kInstanceWrappers = 0x180;
+constexpr size_t kInstanceAdFile = 0x58;   // the ad's widget file, and
+constexpr size_t kInstanceAdLayout = 0x60; // the layout in it: what FindCompatibleInstance compares
 constexpr size_t kInstanceWrapperCount = 0x18C;
 
 constexpr uint32_t kReleaseAfterTicks = 0x78;
@@ -6245,23 +6358,20 @@ bool CanSpawnSlot(void* aLayer, const void* aEntry)
         ++g_spawnPoolEmpty;
         const void* wrapper = Read<const void*>(aEntry, 0);
         const float coverage = wrapper ? Read<float>(wrapper, kWrapperCoverage) * 100.0f : 0.0f;
-        NoteDemand(wrapper, TierForCoverage(manager, coverage), kLowestTier, 2);
+        NoteDemand(wrapper, TierForCoverage(manager, coverage), kLowestTier, 2, false);
     }
     return true;
 }
 
 // StreetSignsLayer vtable +0x1F0, StreetSignsLayer::CanSpawnComponent (0x140811118): asked by ProcessPendingComponents
-// for every pending sign that passed the visibility test; it refuses a sign whose wrapper HasLCDScreen (vfunc +0x100)
-// while the layer's count at +0x304 is 20 or more. Counted here: signs asked about, and refused.
+// for every pending sign that passed the visibility test. The game refuses a sign whose wrapper HasLCDScreen (vfunc +0x100)
+// while the layer's count at +0x304 is 20 or more, and a refused message screen stays on its fallback picture. This allows
+// every sign: the texture pool, checked next, is the limit.
 const build::Address kSignCanSpawnRva{0x811118, 0xbebe90};
-using SignCanSpawnFn = bool (*)(void*, const void*);
-SignCanSpawnFn g_signCanSpawnOriginal = nullptr;
-bool SignCanSpawnSlot(void* aLayer, const void* aEntry)
+bool SignCanSpawnSlot(void*, const void*)
 {
-    const bool ok = g_signCanSpawnOriginal(aLayer, aEntry);
     ++g_signSpawnAsks;
-    g_signSpawnRefused += ok ? 0 : 1;
-    return ok;
+    return true;
 }
 
 // StreetSignWidgetComponentWrapper vtable (0x1430635d0) +0x90 (0x140605ea0) stores the frustum test at +0x5C.
@@ -6321,10 +6431,9 @@ void PatchSignCanSpawnSlot()
     DWORD old = 0;
     if (VirtualProtect(slot, sizeof(uintptr_t), PAGE_READWRITE, &old))
     {
-        g_signCanSpawnOriginal = reinterpret_cast<SignCanSpawnFn>(*slot);
         *slot = reinterpret_cast<uintptr_t>(&SignCanSpawnSlot);
         VirtualProtect(slot, sizeof(uintptr_t), old, &old);
-        Log("street sign layer CanSpawnComponent slot: patched");
+        Log("street sign layer CanSpawnComponent slot: patched, no limit on live message screens (game default 20)");
     }
 }
 
@@ -6343,6 +6452,77 @@ void PatchCanSpawnSlot()
         *slot = reinterpret_cast<uintptr_t>(&CanSpawnSlot);
         VirtualProtect(slot, sizeof(uintptr_t), old, &old);
         Log("ad layer CanSpawnComponent slot: patched");
+    }
+}
+
+// WorldFluffLayer vtable +0x208, FindCompatibleInstanceForRemoval (2.5 0x140d90718, 2.51 0x140ac2560). WorldFluffLayer::Tick
+// calls it for each board that left the layer, takes the board off the instance it returns and removes instances left with no
+// board. The game's answer is the first live instance with the board's ad file and layout. A random ad is picked only as its
+// instance is made, so boards on the same ad have an instance each, and the first match is often another board's: the board is not
+// on its list, nothing is removed, and its own instance stays live with no board for the rest of the session. This answers
+// with the instance that lists the board. The handle returned holds a strong reference, which the caller drops.
+constexpr size_t kFindForRemovalSlot = 0x208;
+const build::Address kFindForRemovalRva{0xd90718, 0xac2560};
+std::atomic<uint32_t> g_removalAsked{0}, g_removalFound{0}, g_removalGameWrong{0}; // since the last summary
+std::atomic<uint64_t> g_totalRemovalGameWrong{0};
+void** FindForRemovalSlot(void* aLayer, void** aOut, void* const* aBoard)
+{
+    aOut[0] = aOut[1] = nullptr;
+    ++g_removalAsked;
+    const auto* entries = Read<const uint8_t*>(aLayer, kLayerInstances);
+    const uint32_t live = Read<uint32_t>(aLayer, kLayerInstanceCount);
+    const void* board = aBoard ? *aBoard : nullptr;
+    for (uint32_t i = 0; entries && board && i < live; ++i)
+    {
+        auto* instance = Read<uint8_t*>(entries, i * 16);
+        const auto* list = instance ? Read<const uint8_t*>(instance, kInstanceWrappers) : nullptr;
+        const uint32_t count = list ? Read<uint32_t>(instance, kInstanceWrapperCount) : 0;
+        for (uint32_t k = 0; k < count; ++k)
+        {
+            if (Read<const void*>(list, k * 16) != board)
+            {
+                continue;
+            }
+            ++g_removalFound;
+            for (uint32_t j = 0; g_diagnostics && j < i; ++j)
+            {
+                const auto* other = Read<const uint8_t*>(entries, j * 16);
+                if (other && Read<uint64_t>(other, kInstanceAdFile) == Read<uint64_t>(instance, kInstanceAdFile) &&
+                    Read<uint64_t>(other, kInstanceAdLayout) == Read<uint64_t>(instance, kInstanceAdLayout))
+                {
+                    ++g_removalGameWrong;
+                    ++g_totalRemovalGameWrong;
+                    break;
+                }
+            }
+            auto* block = Read<long*>(entries, i * 16 + 8);
+            if (block)
+            {
+                _InterlockedIncrement(block);
+            }
+            aOut[0] = instance;
+            aOut[1] = block;
+            return aOut;
+        }
+    }
+    return aOut;
+}
+
+void PatchFindForRemovalSlot()
+{
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    auto* slot = reinterpret_cast<uintptr_t*>(base + kAdLayerVtableRva + kFindForRemovalSlot);
+    if (*slot != base + kFindForRemovalRva)
+    {
+        Log("ad layer FindCompatibleInstanceForRemoval slot: unexpected target, not patched: ads of unloaded boards stay live");
+        return;
+    }
+    DWORD old = 0;
+    if (VirtualProtect(slot, sizeof(uintptr_t), PAGE_READWRITE, &old))
+    {
+        *slot = reinterpret_cast<uintptr_t>(&FindForRemovalSlot);
+        VirtualProtect(slot, sizeof(uintptr_t), old, &old);
+        Log("ad layer FindCompatibleInstanceForRemoval slot: patched");
     }
 }
 
@@ -6466,11 +6646,9 @@ void DropOutOfViewSeconds(void* aLayer)
     g_secondsDropped += dropped;
 }
 
-// An in-view ad waiting at the cap takes the live slot of an out-of-view ad: one out of view past kOutOfViewTicks first,
-// the farthest of those first, so a glance away and back does not cost the ads behind the camera their slots. Only
-// when none is past it does the slot come from an ad under it, the longest out of view first. As many out-of-view ads
-// are released as in-view ads found the layer full, plus, above LiveAdTarget, ads past the delay down to the band below
-// it; every other out-of-view ad is held below the game's 120-tick release.
+// Holds every out-of-view ad below the game's 120-tick release, so an ad stays live until its sector unloads. Only if the
+// cap check could not be patched is there a cap (the layer's byte): then an in-view ad waiting at it takes the slot of an
+// out-of-view ad, one past kOutOfViewTicks and farthest first, else the longest out of view.
 void ReleaseOnDemand(void* aLayer)
 {
     Cost cost(kCostReleaseOnDemand);
@@ -6498,25 +6676,7 @@ void ReleaseOnDemand(void* aLayer)
     const uint32_t cap = AdCap(aLayer);
     const size_t overCap = live > cap ? live - cap : 0;
     const size_t demand = (std::min)(waiting + overCap, out.size());
-    // Above LiveAdTarget, release ads past the delay down to the band below it. They sort first, so the demand above
-    // takes them before any ad under the delay, and the target adds only what is left past the delay.
-    size_t forTarget = 0;
-    if (g_liveAdTarget > 0 && live > g_liveAdTarget)
-    {
-        size_t pastDelay = 0;
-        for (auto* instance : out)
-        {
-            if (Read<uint32_t>(instance, kInstanceOutTicks) >= kOutOfViewTicks)
-            {
-                ++pastDelay;
-            }
-        }
-        const uint32_t low = g_liveAdTarget > kLiveAdTargetBand ? g_liveAdTarget - kLiveAdTargetBand : 0;
-        const size_t want = live - low;
-        const size_t free = pastDelay > demand ? pastDelay - demand : 0;
-        forTarget = want > demand ? (std::min)(want - demand, free) : 0;
-    }
-    const size_t release = demand + forTarget;
+    const size_t release = demand;
     if (release > 0)
     {
         // Ticks are capped at kOutOfViewTicks for the order: every ad past the delay ranks the same, then by distance.
@@ -6581,7 +6741,6 @@ void ReleaseOnDemand(void* aLayer)
         }
     }
     g_releasedOnDemand += static_cast<uint32_t>(demand);
-    g_releasedForTarget += static_cast<uint32_t>(forTarget);
 }
 
 // Diagnostics: whether an instance stands within the watch radius.
@@ -6736,7 +6895,8 @@ void ServeTextureDemand(void* aLayer)
         TileFreeBySize(manager, freeTierNow);
         {
             std::lock_guard<std::mutex> lock(g_tileMutex);
-            tileLow = TileFreePixels() * 100 < static_cast<uint64_t>(g_pageW) * g_pageH * kTileFreePercent;
+            tileLow = freeCount < kRecordReserve ||
+                      TileFreePixels() * 100 < static_cast<uint64_t>(g_pageW) * g_pageH * kTileFreePercent;
         }
         UnlockManager(manager);
     }
@@ -7038,7 +7198,7 @@ void ServeTextureDemand(void* aLayer)
             const uint64_t want = static_cast<uint64_t>(g_pageW) * g_pageH * kTileFreePercent / 100;
             for (Holder* holder : candidates)
             {
-                if (freePixels >= want || freed >= kMaxLowWaterReleases)
+                if ((freePixels >= want && freeCount + freed >= kRecordReserve) || freed >= kMaxLowWaterReleases)
                 {
                     break;
                 }
@@ -7053,7 +7213,7 @@ void ServeTextureDemand(void* aLayer)
                 ++freed;
                 ++g_tileLowReleased;
             }
-            shortAfter = freePixels < want;
+            shortAfter = freePixels < want || freeCount + freed < kRecordReserve;
         }
         for (uint32_t s = 0; !g_tileReady && s < kTiers; ++s)
         {
@@ -7086,7 +7246,8 @@ void ServeTextureDemand(void* aLayer)
     size_t released = 0;
     for (const auto& want : wants)
     {
-        ++g_demandKind[want.kind < 3 ? want.kind : 0];
+        ++(want.sign ? g_demandSigns : g_demandKind[want.kind < 3 ? want.kind : 0]);
+        ++(want.sign ? g_totalSignsRefusedInView : g_totalRefusedInView);
         // As the game's pick: the smallest free texture at or above the wanted size, else the largest below it.
         int freeAt = -1;
         for (int t = static_cast<int>((std::min)(want.wanted, want.largestTier)); t >= 0 && freeAt < 0; --t)
@@ -7239,21 +7400,18 @@ void ServeTextureDemand(void* aLayer)
     }
 }
 
-// Ad layer: textures first, then live slots. Street signs keep the game's no-release, except near their cap.
+// Ad layer: textures first, then live slots. Street signs keep the game's no-release.
 void ReleaseDetour(void* aLayer)
 {
     Cost cost(kCostRelease);
     ++g_releaseCalls;
-    if (IsAdLayer(aLayer))
-    {
-        DropOutOfViewSeconds(aLayer);
-        ServeTextureDemand(aLayer);
-        ReleaseOnDemand(aLayer);
-    }
-    else if (Read<uint32_t>(aLayer, kLayerInstanceCount) + kNearCap < Read<uint8_t>(aLayer, kLayerInstanceCap))
+    if (!IsAdLayer(aLayer))
     {
         return;
     }
+    DropOutOfViewSeconds(aLayer);
+    ServeTextureDemand(aLayer);
+    ReleaseOnDemand(aLayer);
     Orig(g_releaseOriginal, aLayer);
 }
 
@@ -9002,6 +9160,133 @@ void ForgetTrackedBoards()
     }
 }
 
+// The numbers AdSystemOverhaul_LiveStats hands out, as "name=value;" pairs, renewed with each quality sample. Empty
+// while Diagnostics is off.
+std::mutex g_liveStatsMutex;
+std::string g_liveStats;       // under g_liveStatsMutex
+ULONGLONG g_liveStatsAt = 0;   // under g_liveStatsMutex
+
+// Where texture space ran low: the camera's place each time the free share of the page drops below a mark, once until it
+// has been kTightClear points above it again, and the lowest of the session.
+constexpr double kTightMarks[] = {10.0, 5.0}; // percent of the page free; from the first, out-of-view ads give textures up
+constexpr double kTightClear = 5.0;
+std::string g_lowestSpace; // under g_liveStatsMutex: the session's lowest, for the summary
+
+std::string LowestSpace()
+{
+    std::lock_guard<std::mutex> lock(g_liveStatsMutex);
+    return g_lowestSpace;
+}
+
+void NoteFreeSpace(double aPercent, uint32_t aLive, uint32_t aInView, uint32_t aFreeSlots)
+{
+    static bool below[std::size(kTightMarks)] = {};
+    static double lowest = 100.0;
+    if (g_cullScale.load() <= 0)
+    {
+        return; // no camera position yet
+    }
+    const std::string where = Fmt("%.1f%% of the texture page free at camera (%.1f, %.1f, %.1f), %u live ads, %u in view, %u "
+                                  "texture entries free",
+                                  aPercent, static_cast<float>(g_camPos[0]), static_cast<float>(g_camPos[1]),
+                                  static_cast<float>(g_camPos[2]), aLive, aInView, aFreeSlots);
+    for (size_t i = 0; i < std::size(kTightMarks); ++i)
+    {
+        if (!below[i] && aPercent < kTightMarks[i])
+        {
+            below[i] = true;
+            Log(Fmt("texture space low, under %.0f%%: ", kTightMarks[i]) + where);
+        }
+        else if (below[i] && aPercent >= kTightMarks[i] + kTightClear)
+        {
+            below[i] = false;
+        }
+    }
+    if (aPercent < lowest)
+    {
+        lowest = aPercent;
+        std::lock_guard<std::mutex> lock(g_liveStatsMutex);
+        g_lowestSpace = where;
+    }
+}
+
+void PublishLiveStats(void* aManager, void* aLayer)
+{
+    uint32_t inView = 0, noTexture = 0, leftover = 0;
+    const auto* entries = Read<const uint8_t*>(aLayer, kLayerInstances);
+    const uint32_t live = Read<uint32_t>(aLayer, kLayerInstanceCount);
+    for (uint32_t i = 0; entries && i < live; ++i)
+    {
+        const auto* instance = Read<const uint8_t*>(entries, i * 16);
+        if (!instance)
+        {
+            continue;
+        }
+        leftover += BoardsGone(instance) ? 1 : 0;
+        if (Read<uint32_t>(instance, kInstanceInView) != 0)
+        {
+            ++inView;
+            noTexture += Read<const void*>(instance, kRequesterTexture) ? 0 : 1;
+        }
+    }
+    double freePercent = -1;
+    {
+        std::lock_guard<std::mutex> lock(g_tileMutex);
+        if (g_tileReady)
+        {
+            uint64_t freePixels = 0;
+            for (uint32_t l = 0; l < kTileLevels; ++l)
+            {
+                const uint64_t edge = kTopSize >> l;
+                freePixels += g_tileFree[l].size() * edge * edge;
+            }
+            freePercent = 100.0 * static_cast<double>(freePixels) / (static_cast<double>(g_pageW) * g_pageH);
+        }
+    }
+    LockManager(aManager);
+    const uint32_t slots = Read<uint32_t>(aManager, kMgrTextureCount), freeSlots = Read<uint32_t>(aManager, kMgrFreeCount);
+    UnlockManager(aManager);
+    if (freePercent >= 0)
+    {
+        NoteFreeSpace(freePercent, live, inView, freeSlots);
+    }
+    // The hook counters start over at each summary; a stretch with a restart in it keeps the last figure.
+    static uint64_t lastTicks = 0, lastTsc = 0;
+    static uint32_t lastPasses = 0;
+    static LARGE_INTEGER lastQpc{};
+    static double hookMs = -1;
+    uint64_t ticks = 0;
+    for (const auto& cost : g_costTsc)
+    {
+        ticks += cost.load();
+    }
+    const uint32_t passes = g_costPasses.load();
+    const uint64_t tsc = __rdtsc();
+    LARGE_INTEGER qpc, freq;
+    QueryPerformanceCounter(&qpc);
+    QueryPerformanceFrequency(&freq);
+    if (lastTsc && passes > lastPasses && ticks >= lastTicks && qpc.QuadPart > lastQpc.QuadPart)
+    {
+        const double ms = 1000.0 * (qpc.QuadPart - lastQpc.QuadPart) / freq.QuadPart;
+        hookMs = static_cast<double>(ticks - lastTicks) / (static_cast<double>(tsc - lastTsc) / ms) / (passes - lastPasses);
+    }
+    lastTicks = ticks;
+    lastPasses = passes;
+    lastTsc = tsc;
+    lastQpc = qpc;
+    const std::string text =
+        Fmt("live=%u;in_view=%u;no_texture=%u;leftover=%u;free_space=%.1f;free_slots=%u;slots=%u;hook_ms=%.3f;refused=%llu;refused_signs=%llu;"
+            "fallback=%llu;unloaded=%llu;",
+            live, inView, noTexture, leftover, freePercent, freeSlots, slots, hookMs,
+            static_cast<unsigned long long>(g_totalRefusedInView.load()),
+            static_cast<unsigned long long>(g_totalSignsRefusedInView.load()),
+            static_cast<unsigned long long>(g_totalToFallback.load()),
+            static_cast<unsigned long long>(g_totalGoneWithPicture.load()));
+    std::lock_guard<std::mutex> lock(g_liveStatsMutex);
+    g_liveStats = text;
+    g_liveStatsAt = GetTickCount64();
+}
+
 using UnregisterFn = void (*)(void*, void*);
 UnregisterFn g_unregisterOriginal = nullptr;
 
@@ -9133,24 +9418,6 @@ bool ApplyPatch(const Patch& aPatch)
     return true;
 }
 
-// Rewrites the cap check's immediate with LiveAdCap.
-void WriteCapCheck()
-{
-    if (!g_capCheckPatched)
-    {
-        return;
-    }
-    auto* at = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr)) + (build::Is251() ? g_capCheckPatch.rva251 : g_capCheckPatch.rva) + 1;
-    DWORD old = 0;
-    if (VirtualProtect(at, 4, PAGE_EXECUTE_READWRITE, &old))
-    {
-        std::memcpy(at, &g_liveAdCapSetting, 4);
-        VirtualProtect(at, 4, old, &old);
-        FlushInstructionCache(GetCurrentProcess(), at, 4);
-    }
-}
-
-
 // Every setting as the plugin holds it, for the log's first line and each reload.
 std::string SettingsText();
 
@@ -9212,12 +9479,6 @@ void ReadRuntimeSettings()
     g_redrawsPerFrame = redraws < 1 ? 1 : (redraws > 128 ? 128 : redraws);
     UINT redrawsMax = GetPrivateProfileIntW(L"Ads", L"RedrawsPerFrameMax", 255, ini);
     g_redrawsPerFrameMax = redrawsMax < 1 ? 1 : (redrawsMax > 255 ? 255 : redrawsMax); // the layer's budget is one byte
-    UINT cap = Setting(L"Ads", "LiveAdCap", kDefaultLiveAdCap);
-    g_liveAdCapSetting = cap < 8 ? 8 : (cap > kMaxLiveAdCap ? kMaxLiveAdCap : cap);
-    const UINT target = GetPrivateProfileIntW(L"Ads", L"LiveAdTarget", 300, ini);
-    g_liveAdTarget = target == 0 ? 0 : (std::max)(kLiveAdTargetBand + 8, (std::min)(target, g_liveAdCapSetting));
-    UINT signs = Setting(L"Signs", "LiveSignCap", kDefaultLiveSignCap);
-    g_liveSignCapSetting = signs < 8 ? 8 : (signs > 255 ? 255 : signs);
     UINT signMin = GetPrivateProfileIntW(L"Signs", L"SignMinSize", 256, ini);
     int32_t choice = 0;
     if (menu::Get("SignMinSize", choice)) // 0 the game's own size, then 32 and up
@@ -9236,7 +9497,7 @@ void ReadRuntimeSettings()
     g_signFloorTier = floorTier;
 }
 
-// Applies a change made in the menu at once, and every 2 s an ini saved since it was read. The caps are written into the live layers.
+// Applies a change made in the menu at once, and every 2 s an ini saved since it was read.
 void MaybeReloadSettings()
 {
     const ULONGLONG now = GetTickCount64();
@@ -9255,24 +9516,15 @@ void MaybeReloadSettings()
     ReadRuntimeSettings();
     // Each save starts the watch lines' budget again, so a watch moved mid-session is not muted by an earlier one.
     g_watchLines = 0;
-    if (void* layer = g_adLayer.load())
-    {
-        *(static_cast<uint8_t*>(layer) + kLayerInstanceCap) = static_cast<uint8_t>((std::min)(g_liveAdCapSetting, 255u));
-        WriteCapCheck();
-    }
-    if (void* signs = g_signLayer.load())
-    {
-        *(static_cast<uint8_t*>(signs) + kLayerInstanceCap) = static_cast<uint8_t>(g_liveSignCapSetting);
-    }
     Log("settings reloaded: " + SettingsText());
 }
 
 std::string SettingsText()
 {
-    return Fmt("Diagnostics %d, LiveAdCap %u, LiveAdTarget %u, LiveSignCap %u, SignMinSize %u, PoolSize %u, UpdateBudget %u, AnimateAbove %.1f, AnimatedAds %d, AdVariety %d, UnusedAds %d, TestPattern %d, EffectTextures %u, DistrictGroups %d, RecoverStuckAds %d, RetryRefusedBoxes %d, SameAdOnReturn %d, OwnAdPerBoard %d, OverrideSetAds %u, ShrinkTextures %d, "
+    return Fmt("Diagnostics %d, SignMinSize %u, PoolSize %u, UpdateBudget %u, AnimateAbove %.1f, AnimatedAds %d, AdVariety %d, UnusedAds %d, TestPattern %d, EffectTextures %u, DistrictGroups %d, RecoverStuckAds %d, RetryRefusedBoxes %d, SameAdOnReturn %d, OwnAdPerBoard %d, OverrideSetAds %u, ShrinkTextures %d, "
                "DrawBeforeShow %d, RedrawNewFirst %d, RedrawsPerFrame %u, RedrawsPerFrameMax %u, SpawnsPerFrame %u, "
                "IgnoreOcclusion %d, Watch (%.1f, %.1f, %.1f) radius %.1f",
-               g_diagnostics ? 1 : 0, g_liveAdCapSetting, g_liveAdTarget, g_liveSignCapSetting,
+               g_diagnostics ? 1 : 0,
                g_signFloorTier.load() <= kLowestTier ? (kTopSize >> g_signFloorTier.load()) : 0u, g_poolSizeSetting, g_updateBudget, g_animateAboveSetting, g_animatedAds ? 1 : 0, g_adVariety ? 1 : 0, g_unusedAds ? 1 : 0, g_testPattern ? 1 : 0, g_effectTextures, g_districtGroups ? 1 : 0, g_recoverStuckAds ? 1 : 0, g_retryRefusedBoxes ? 1 : 0,
                g_sameAdOnReturn ? 1 : 0, g_ownAdPerBoard ? 1 : 0, g_overrideSetAds, g_shrinkTextures ? 1 : 0, g_drawBeforeShow ? 1 : 0, g_redrawNewFirst ? 1 : 0,
                g_redrawsPerFrame, g_redrawsPerFrameMax, g_spawnsPerFrame, g_ignoreOcclusion ? 1 : 0,
@@ -9359,20 +9611,21 @@ void PlanPool(uint32_t aOverrideW, uint32_t aOverrideH)
             g_poolCounts[t] = static_cast<uint32_t>(std::lround(counts[t]));
         }
     };
-    const uint32_t pages[3][2] = {{4096, 4096}, {8192, 4096}, {8192, 8192}};
-    // Small, Medium or Large is that page and its plan; Auto is Medium, or the first larger page whose plan fits.
-    const uint32_t largest = g_poolSizeSetting ? g_poolSizeSetting - 1 : 2;
-    const uint32_t smallest = g_poolSizeSetting ? g_poolSizeSetting - 1 : 1;
+    const uint32_t pages[4][2] = {{4096, 4096}, {8192, 4096}, {8192, 8192}, {16384, 8192}};
+    // A named size is that page and its plan. Auto is the smallest page that holds the busiest places at this screen with
+    // kTileFreePercent to spare, so ads out of view keep their textures.
+    const double busiest = kBusiestUse1440 * (static_cast<double>(w) * h / (2560.0 * 1440.0));
+    const uint32_t largest = g_poolSizeSetting ? g_poolSizeSetting - 1 : 3;
     uint32_t chosen = largest;
-    for (uint32_t i = smallest; i <= largest; ++i)
+    for (uint32_t i = 0; !g_poolSizeSetting && i < largest; ++i)
     {
-        shiftPlan(i);
-        if (pixels(g_poolCounts) <= kPageFill * pages[i][0] * pages[i][1])
+        if (busiest <= (100.0 - kTileFreePercent) / 100.0 * pages[i][0] * pages[i][1])
         {
             chosen = i;
             break;
         }
     }
+    shiftPlan(chosen);
     const double room = kPageFill * pages[chosen][0] * pages[chosen][1];
     const double need = pixels(g_poolCounts);
     if (need > room)
@@ -9404,8 +9657,9 @@ void PlanPool(uint32_t aOverrideW, uint32_t aOverrideH)
     g_pageW = pages[chosen][0];
     g_pageH = pages[chosen][1];
     g_poolPlanText = Fmt("pool planned for %ux%u (from %s), %.2f sizes from 2560x1440; PoolSize %s; textures 2048 to 32 px:",
-                         w, h, source, shift, g_poolSizeSetting == 0 ? "Auto" : g_poolSizeSetting == 1 ? "Small"
-                                                                     : g_poolSizeSetting == 2 ? "Medium" : "Large");
+                         w, h, source, shift, g_poolSizeSetting == 0 ? "Auto" : g_poolSizeSetting == 1 ? "Low"
+                                                                     : g_poolSizeSetting == 2 ? "Medium"
+                                                                     : g_poolSizeSetting == 3 ? "High" : "Ultra");
     for (uint32_t t = 0; t <= kLowestTier; ++t)
     {
         g_poolCounts[t] = (std::min)(g_poolCounts[t], 1024u);
@@ -9413,18 +9667,19 @@ void PlanPool(uint32_t aOverrideW, uint32_t aOverrideH)
     }
     g_poolPlanText += Fmt("; shared page %ux%u, %.1f of %.1f M pixels%s", g_pageW, g_pageH, pixels(g_poolCounts) / 1e6,
                           g_pageW * static_cast<double>(g_pageH) / 1e6, need > room ? " (scaled down to fit)" : "");
+    g_poolPlanText += Fmt("; the busiest places are expected to use %.0f M", busiest / 1e6);
 }
 
-// LiveAdCap=<8..1024> in AdSystemOverhaul.ini, in the DLL's own folder.
-uint32_t ReadLiveAdCap()
+// Finds AdSystemOverhaul.ini in the DLL's own folder and reads every setting.
+void ReadStartSettings()
 {
     wchar_t path[MAX_PATH] = {};
     HMODULE self = nullptr;
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                       reinterpret_cast<LPCWSTR>(&ReadLiveAdCap), &self);
+                       reinterpret_cast<LPCWSTR>(&ReadStartSettings), &self);
     if (!self || !GetModuleFileNameW(self, path, MAX_PATH))
     {
-        return kDefaultLiveAdCap;
+        return;
     }
     std::wstring ini(path);
     ini = ini.substr(0, ini.find_last_of(L"\\/") + 1) + L"AdSystemOverhaul.ini";
@@ -9434,17 +9689,16 @@ uint32_t ReadLiveAdCap()
         wchar_t size[16] = {};
         GetPrivateProfileStringW(L"Ads", L"PoolSize", L"Auto", size, 16, ini.c_str());
         g_tileBudget = GetPrivateProfileIntW(L"Ads", L"TileBudget", 1, ini.c_str()) != 0;
-        g_poolSizeSetting = _wcsicmp(size, L"Small") == 0 ? 1 : _wcsicmp(size, L"Medium") == 0 ? 2
-                          : _wcsicmp(size, L"Large") == 0  ? 3 : 0;
+        g_poolSizeSetting = _wcsicmp(size, L"Low") == 0 ? 1 : _wcsicmp(size, L"Medium") == 0 ? 2
+                          : _wcsicmp(size, L"High") == 0 ? 3 : _wcsicmp(size, L"Ultra") == 0 ? 4 : 0;
         int32_t page = 0;
-        if (menu::Get("PoolSize", page)) // the same order: Auto, Small, Medium, Large
+        if (menu::Get("PoolSize", page)) // the same order: Auto, Low, Medium, High, Ultra
         {
             g_poolSizeSetting = static_cast<uint32_t>(page);
         }
         PlanPool(GetPrivateProfileIntW(L"Debug", L"PoolScreenW", 0, ini.c_str()),
                  GetPrivateProfileIntW(L"Debug", L"PoolScreenH", 0, ini.c_str()));
     }
-    g_signCapPatch.replacement[2] = static_cast<uint8_t>(g_liveSignCapSetting);
     g_effectTextures = (std::clamp)(GetPrivateProfileIntW(L"Ads", L"EffectTextures", 24, ini.c_str()), 4u, 64u);
     g_effectFull = (std::clamp)(GetPrivateProfileIntW(L"Ads", L"EffectTexturesFull", 8, ini.c_str()), 3u, 16u);
     g_effectHalf = (std::clamp)(GetPrivateProfileIntW(L"Ads", L"EffectTexturesHalf", 8, ini.c_str()), 4u, 32u);
@@ -9452,7 +9706,6 @@ uint32_t ReadLiveAdCap()
         const UINT budget = GetPrivateProfileIntW(L"Ads", L"UpdateBudget", 0, ini.c_str());
         g_updateBudget = budget == 0 ? 0 : (std::min)(budget, 100000u);
     }
-    return g_liveAdCapSetting;
 }
 
 // The hooked functions on 2.51. One that is missing is inlined there: the tick patch and `NoteBoxMove` stand in for those the mod
@@ -9498,11 +9751,29 @@ bool Hook(const Target& aTarget, void* aDetour, void** aOriginal)
 }
 } // namespace
 
+// For an overlay in another plugin: the latest live ad numbers, as "name=value;" pairs, with "age" in milliseconds.
+// Returns the length written, 0 while Diagnostics is off, before the first sample or when the buffer is too small.
+RED4EXT_C_EXPORT uint32_t AdSystemOverhaul_LiveStats(char* aOut, uint32_t aSize)
+{
+    std::lock_guard<std::mutex> lock(g_liveStatsMutex);
+    if (!g_diagnostics || !aOut || g_liveStats.empty())
+    {
+        return 0;
+    }
+    const std::string text = g_liveStats + Fmt("age=%llu;", static_cast<unsigned long long>(GetTickCount64() - g_liveStatsAt));
+    if (text.size() >= aSize)
+    {
+        return 0;
+    }
+    std::memcpy(aOut, text.c_str(), text.size() + 1);
+    return static_cast<uint32_t>(text.size());
+}
+
 RED4EXT_C_EXPORT void RED4EXT_CALL Query(RED4ext::v1::PluginInfo* aInfo)
 {
     aInfo->name = L"AdSystemOverhaul";
     aInfo->author = L"Spuddeh";
-    aInfo->version = RED4EXT_V1_SEMVER(1, 2, 0);
+    aInfo->version = RED4EXT_V1_SEMVER(1, 3, 0);
     aInfo->runtime = RED4EXT_V1_RUNTIME_VERSION_INDEPENDENT;
     aInfo->sdk = RED4EXT_V1_SDK_VERSION_CURRENT;
 }
@@ -9526,7 +9797,7 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle aHandle,
             wchar_t dll[MAX_PATH] = {};
             HMODULE self = nullptr;
             GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                               reinterpret_cast<LPCWSTR>(&ReadLiveAdCap), &self);
+                               reinterpret_cast<LPCWSTR>(&ReadStartSettings), &self);
             if (self && GetModuleFileNameW(self, dll, MAX_PATH))
             {
                 std::wstring folder(dll);
@@ -9590,9 +9861,10 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle aHandle,
         }
         Hook(kReleaseOutOfView, reinterpret_cast<void*>(&ReleaseDetour), reinterpret_cast<void**>(&g_releaseOriginal));
         PatchCanSpawnSlot();
+        PatchFindForRemovalSlot();
+        PatchSignCanSpawnSlot();
         if (g_diagnostics)
         {
-            PatchSignCanSpawnSlot();
             PatchSignFrustumUpdateSlot();
             Hook(kSignInFrustum, reinterpret_cast<void*>(&SignInFrustumDetour),
                  reinterpret_cast<void**>(&g_signInFrustumOriginal));
@@ -9621,15 +9893,14 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle aHandle,
         Hook(kDrawJob, reinterpret_cast<void*>(&DrawJobDetour), reinterpret_cast<void**>(&g_drawJobOriginal));
         Hook(kTierHasFree, reinterpret_cast<void*>(&TierHasFreeDetour), reinterpret_cast<void**>(&g_tierHasFreeOriginal));
         {
-            const uint32_t cap = ReadLiveAdCap();
+            ReadStartSettings();
             Log(Fmt("Ad System Overhaul %s, settings: ", kModVersion) + SettingsText());
             Log(menu::g_installed ? "settings page: in Mod Settings, whose values replace the ini's"
                 : menu::g_tooOld  ? "settings page: none, this Mod Settings is too old for it (0.2.31 or newer is needed); the ini is used"
                                   : "settings page: none, Mod Settings is not installed; the ini is used");
-            g_instanceCapPatch.replacement[2] = static_cast<uint8_t>((std::min)(cap, 255u));
-            std::memcpy(&g_capCheckPatch.replacement[1], &cap, 4);
             g_capCheckPatched = ApplyPatch(g_capCheckPatch);
-            Log(Fmt("live ad cap: %u (game default 50); occlusion answers %s; refused box moves %s", cap,
+            Log(Fmt("live ad cap: %s (game default 50); occlusion answers %s; refused box moves %s",
+                    g_capCheckPatched ? "none" : "255, its check was not patched",
                     g_ignoreOcclusion ? "ignored, frustum test only" : "used, as the game does",
                     g_retryRefusedBoxes ? "retried" : "left, as the game does"));
             if (g_watchRadius > 0)
@@ -9637,16 +9908,10 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle aHandle,
                 Log(Fmt("watching ad nodes within %.1f m of (%.1f, %.1f, %.1f)", g_watchRadius, g_watch[0], g_watch[1],
                         g_watch[2]));
             }
-            if (cap != 50)
-            {
-                ApplyPatch(g_instanceCapPatch);
-            }
+            ApplyPatch(g_instanceCapPatch);
         }
-        Log(Fmt("live sign cap: %u (game default 40)", g_signCapPatch.replacement[2]));
-        if (g_signCapPatch.replacement[2] != 0x28)
-        {
-            ApplyPatch(g_signCapPatch);
-        }
+        Log(Fmt("live sign cap: %s (game default 40)", g_capCheckPatched ? "none" : "255, its check was not patched"));
+        ApplyPatch(g_signCapPatch);
         {
             // The page edges are the float immediates of two movs: 4096.0f is 0x45800000, 8192.0f 0x46000000.
             // On 2.51 the movs write to the stack and are two bytes shorter.

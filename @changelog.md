@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.3.0] - 2027-01-02
+
+### Added
+- `PoolSize` Ultra: a 16384x8192 page, 512 MB.
+- The log counts street signs apart from ads, and room checks apart from effect draws, and names the camera position where texture space ran lowest.
+- `AdSystemOverhaul_LiveStats` exports the live ad numbers for an overlay in another plugin.
+
+### Changed
+- `PoolSize` values are Auto, Low, Medium, High and Ultra. A saved Small or Large falls back to Auto.
+- Auto takes the smallest page that holds the busiest place at the screen's resolution with 10% free: Medium at 1080p, High at 1440p, Ultra at 4K.
+
+### Removed
+- `LiveAdCap` and `LiveAdTarget`. An ad stays live until its sector unloads, and texture space is the limit: under 10% free, ads out of view give textures back.
+- `LiveSignCap`, and the release of out-of-view street signs near it. Ads and signs share one cap check, so signs have no cap either.
+- The game's limit of 20 live message screens (`StreetSignsLayer::CanSpawnComponent`, signs with an LCD screen). Refused ones stayed on their fallback picture.
+
+### Fixed
+- `FindCompatibleInstanceForRemoval` (layer vtable `+0x208`) returned the first live ad with the same file and layout, often another board's, so the ad of an unloaded board stayed live for good. It now answers with the ad that lists the board.
+
 ## [1.2.0] - 2026-12-31
 
 ### Added

@@ -1,4 +1,4 @@
-Ad System Overhaul 1.2.0
+Ad System Overhaul 1.3.0
 
 Keeps world ads showing the live ad instead of the blurry district fallback image, and draws ads and street signs at a resolution matched to your screen.
 
@@ -25,11 +25,9 @@ Below 1440p
 At a window height under 1440, the game uses half-size ad images. Always Best Quality makes it use the full-size ones. At 1440p and above the game already uses the full-size images.
 
 Settings (AdSystemOverhaul.ini, beside the DLL)
-With Mod Settings installed, change AnimatedAds, AdVariety, UnusedAds, SameAdOnReturn, DistrictGroups, OwnAdPerBoard, OverrideSetAds, TestPattern, LiveAdCap, PoolSize, AnimateAbove, LiveSignCap, SignMinSize and Diagnostics in its menu. Their lines in the ini are ignored. The other settings are always read from the ini.
+With Mod Settings installed, change AnimatedAds, AdVariety, UnusedAds, SameAdOnReturn, DistrictGroups, OwnAdPerBoard, OverrideSetAds, TestPattern, PoolSize, AnimateAbove, SignMinSize and Diagnostics in its menu. Their lines in the ini are ignored. The other settings are always read from the ini.
 Saved changes apply while the game runs, except Diagnostics, PoolSize, TileBudget, UpdateBudget and the EffectTextures settings, which are read when the game starts. After changing TestPattern, load a save or restart. The ad textures are sized for the resolution set when the game starts: restart after changing resolution.
 - Diagnostics: 1 writes a summary to the log every 20 seconds, for bug reports. Costs a little performance. 0 logs only start-up and errors.
-- LiveAdCap: the most ads drawn live at once, up to 1024. The game's own limit is 50.
-- LiveAdTarget: above this many live ads, ads out of view for a few seconds are let go, longest gone first, until 20 under it. 300 by default, 0 turns it off.
 - RetryRefusedBoxes: 1 keeps ads from getting stuck on the fallback image after loading, teleporting or fast travel.
 - IgnoreOcclusion: 1 draws every ad in view live, including ones behind buildings. Costs more. Off by default.
 - SpawnsPerFrame: how many ads may go live in one frame, 1 to 64. 32 by default, the game uses 7.
@@ -46,12 +44,11 @@ Saved changes apply while the game runs, except Diagnostics, PoolSize, TileBudge
 - ShrinkTextures: 1 moves an ad on screen to a smaller texture when it needs one two or more sizes smaller and another ad on screen needs the size it holds.
 - DrawBeforeShow: 1 shows an ad's new texture only once the ad has been drawn into it.
 - RedrawNewFirst: 1 draws an ad or street sign that comes into view before the others waiting.
-- PoolSize: the video memory set aside for ad and street sign textures. Small 64 MB, Medium 128 MB, Large 256 MB. A larger page holds more textures of every size, so more ads stay sharp in busy places. Auto uses Medium, or a larger page when your resolution needs one.
+- PoolSize: the video memory set aside for ad and street sign textures. Low 64 MB, Medium 128 MB, High 256 MB, Ultra 512 MB. A larger page holds more textures of every size, so more ads stay sharp in busy places. Auto picks the smallest that fits the busiest places at your resolution: Medium at 1080p, High at 1440p, Ultra at 4K. I saw no performance problems from the larger sizes at 1440p. If you lose frames or are short on video memory, go one level lower and restart the game.
 - TileBudget: 1 shares the page between every size: each ad gets a square the size it needs, cut when it asks and joined again when free. 0 keeps a fixed number of textures of each size, as the game does.
 - UpdateBudget: how many ads and street signs the game updates each frame, counted in boards. 0 keeps the game's 128.
 - AnimateAbove: the share of the screen, in percent, an animated ad in view needs to keep playing. 0 by default: every animated ad in view plays. The game uses 8. Set 8 if you lose frames in busy areas.
 - EffectTextures, EffectTexturesFull and EffectTexturesHalf: how many textures ad effects such as glitches and wipes can use, small, full-size and half-size: 4 to 64, 3 to 16 and 4 to 32. Too few, and parts of an ad flicker. 24, 8 and 8 by default, the game uses 4, 3 and 4.
-- LiveSignCap: the most street signs drawn live at once, up to 255. The game's own limit is 40.
 - SignMinSize: the smallest texture a street sign uses, in pixels. 256 by default, so signs should stay readable when you drive past. 0 uses the size the game picks.
 
 Reporting
