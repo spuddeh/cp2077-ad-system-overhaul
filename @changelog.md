@@ -12,8 +12,8 @@
 - Auto takes the smallest page that holds the busiest place at the screen's resolution with 10% free: Medium at 1080p, High at 1440p, Ultra at 4K.
 
 ### Removed
-- `LiveAdCap` and `LiveAdTarget`. An ad stays live until its sector unloads, and texture space is the limit: under 10% free, ads out of view give textures back.
-- `LiveSignCap`, and the release of out-of-view street signs near it. Ads and signs share one cap check, so signs have no cap either.
+- `LiveAdCap` (512) and `LiveAdTarget` (300). An ad stays live until its sector unloads, and texture space is the limit: under 10% free, ads out of view give textures back.
+- `LiveSignCap` (120), and the release of out-of-view street signs near it. Ads and signs share one cap check, so signs have no cap either.
 - The game's limit of 20 live message screens (`StreetSignsLayer::CanSpawnComponent`, signs with an LCD screen). Refused ones stayed on their fallback picture.
 
 ### Fixed

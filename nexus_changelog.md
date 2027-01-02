@@ -1,11 +1,11 @@
 ### v1.3.0
-- New: No limit on how many ads are live at once, including the ad screens on vending machines (the game allows 50)
-- New: No limit on how many road name and highway signs are live at once (the game allows 40)
-- New: No limit on how many message screens are live at once, such as the LED panels on road barriers (the game allows 20)
+- Updated: No limit on how many ads are live at once (1.2.0 allowed 512, or up to 1024 in the settings)
+- Updated: No limit on how many road name and highway signs are live at once (1.2.0 was set to 120)
+- Updated: No limit on how many message screens are live at once, such as the LED panels on road barriers (1.2.0 still had the game's limit of 20)
 - New: Ultra texture size (512 MB), which Auto picks at 4K
-- Removed: The LiveAdCap, LiveAdTarget and LiveSignCap settings
 - Changed: Auto picks a texture size that fits the busiest places: Medium at 1080p, High at 1440p
 - Changed: Texture sizes are now Low, Medium, High and Ultra. If you had picked Small or Large, it goes back to Auto, so choose again
+- Removed: The LiveAdCap, LiveAdTarget and LiveSignCap settings
 - Fixed: A bug in the game kept ads live after their boards had unloaded, using up texture space
 
 ### v1.2.0
